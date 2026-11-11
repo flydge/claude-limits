@@ -54,6 +54,19 @@ export type Tracker = {
   background?: true
 }
 
+// The kinds of background work that wake the session when they end, as the Stop hook's
+// `background_tasks` names them. Every other entry is left out: a watched artifact (a `monitor`
+// that runs as long as the session does), a `teammate` (it stays `running` while idle between
+// messages, and the hook does not say which), the CLI's own housekeeping (`dream`,
+// `auto-mode scan`, `memory import`, `memory save`), a `cloud session`, and any kind this mod
+// does not know, so a task that never ends cannot hold every turn at work.
+export const WAKING_WORK: readonly string[] = ['subagent', 'shell', 'workflow', 'MCP task']
+
+/** How many of the Stop hook's background tasks will wake the session. */
+export function workInFlight(tasks: readonly { type?: unknown }[] | undefined): number {
+  return (tasks ?? []).filter(t => typeof t?.type === 'string' && WAKING_WORK.includes(t.type)).length
+}
+
 /** What a tool call asks of the person: an answer while it runs, or a decision once the turn ends. */
 export type Asks = 'answer' | 'decision'
 

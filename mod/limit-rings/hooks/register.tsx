@@ -20,6 +20,7 @@ import {
   shortTitle,
   stateColor,
   stateFileText,
+  workInFlight,
   type AttentionEvent,
   workingBand,
   type Tracker,
@@ -202,9 +203,10 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // The main loop's Stop lists the background work still in flight: subagents, shells, workflows.
+  // The main loop's Stop lists the background work still in flight; only the kinds that wake the
+  // session count (subagents, shells, workflows; not a watched artifact's monitor).
   on('classic.Stop', async ($, e, next) => {
-    await quietly(track($, { kind: 'stop', backgroundTasks: e.background_tasks?.length ?? 0 }))
+    await quietly(track($, { kind: 'stop', backgroundTasks: workInFlight(e.background_tasks) }))
     return next(e)
   })
 

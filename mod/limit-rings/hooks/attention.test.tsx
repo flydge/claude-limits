@@ -13,6 +13,7 @@ import {
   parseAttention,
   shortTitle,
   stateFileText,
+  workInFlight,
   type AttentionEvent,
   type Tracker,
 } from './attention'
@@ -114,6 +115,20 @@ test('a decision put to the person still waits while background work runs', () =
   expect(step(flagged, { kind: 'turn.complete', reason: 'answer' }).state).toBe('decision')
   const decided = step(marked, { kind: 'turn.complete', reason: 'answer' })
   expect(step(decided, { kind: 'stop', backgroundTasks: 1 })).toBe(decided)
+})
+
+test('only work that wakes the session counts as in flight', () => {
+  expect(workInFlight(undefined)).toBe(0)
+  expect(workInFlight([])).toBe(0)
+  expect(workInFlight([{ type: 'subagent' }, { type: 'shell' }, { type: 'workflow' }])).toBe(3)
+  expect(workInFlight([{ type: 'MCP task' }])).toBe(1)
+  // A watched artifact is a monitor that lives as long as the session, a teammate stays running
+  // while idle; nor do the CLI's own housekeeping tasks, a cloud session or a kind this mod does
+  // not know hold the session at work.
+  expect(workInFlight([{ type: 'teammate' }])).toBe(0)
+  expect(workInFlight([{ type: 'monitor' }, { type: 'dream' }, { type: 'auto-mode scan' }])).toBe(0)
+  expect(workInFlight([{ type: 'memory import' }, { type: 'memory save' }, { type: 'cloud session' }])).toBe(0)
+  expect(workInFlight([{ type: 'something new' }, {}, { type: 'monitor' }, { type: 'shell' }])).toBe(1)
 })
 
 test('a session that ends is ended', () => {
@@ -252,6 +267,33 @@ test('Stop with background work in flight keeps the session at work in the state
   })
   await $.classic.Stop({ stop_hook_active: false, background_tasks: [] })
   expect(writes.map(w => JSON.parse(w.text).state)).toEqual(['working'])
+})
+
+test('a watched artifact does not keep a finished turn at work', async ($, on) => {
+  const writes: { path: string; text: string }[] = []
+  engine(on, writes)
+  on('classic.Stop', () => ({}))
+  on('turn.complete', () => ({ text: '' }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  const ended = { reason: 'answer', answer: '', durationMs: 1, isAborted: false } as never
+  const watch = [{ id: 'w1', type: 'monitor', status: 'running', description: 'Live: Пекин: недостающие шоты' }]
+  const states = () => writes.map(w => JSON.parse(w.text).state)
+  // Stop heard after the turn's end, and before it: the watch alone leaves the turn done.
+  await $.turn.complete(ended)
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: watch })
+  expect(states()).toEqual(['done'])
+  await $.prompt.submit({ text: 'дальше' } as never)
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: watch })
+  await $.turn.complete(ended)
+  expect(states()).toEqual(['done', 'working', 'done'])
+  // A subagent still at work beside the watch does hold the turn at work.
+  await $.prompt.submit({ text: 'ещё' } as never)
+  await $.classic.Stop({
+    stop_hook_active: false,
+    background_tasks: [...watch, { id: 't1', type: 'subagent', status: 'running', description: 'Review' }],
+  })
+  await $.turn.complete(ended)
+  expect(states()).toEqual(['done', 'working', 'done', 'working'])
 })
 
 test('a question reaches the state file once', async ($, on) => {
