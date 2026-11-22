@@ -23,6 +23,7 @@ enum Preview {
             { RingIcon.systemImage([(.gpu, .empty), (.memory, .empty)]) },
             { RingIcon.bellImage(Bell(count: 2, isBlocking: true)) },
             { RingIcon.bellImage(Bell(count: 1, isBlocking: false)) },
+            { RingIcon.bellImage(Bell(count: 0, isBlocking: false, working: 3)) },
         ]
         let scale: CGFloat = 4
         let pad: CGFloat = 6

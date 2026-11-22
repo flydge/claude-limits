@@ -243,6 +243,9 @@ let working = workingSessions(states: [
 check("working order and filter", working.map(\.id), ["local_8", "local_5", "local_3"])
 check("working state", working.first?.state, .working)
 check("working json state", attentionJSON([working[2]]).contains(#""state":"working""#), true)
+check("bell blue while only at work", bell([], working: 3), Bell(count: 0, isBlocking: false, working: 3))
+check("bell counts the waiting beside work", bell(listed, working: 2), Bell(count: 3, isBlocking: true, working: 2))
+check("working line ru", attentionLine(working[0], now: now, lang: .ru), "S8 · в работе · 150 мин")
 
 
 // CPU, GPU, queue, available memory

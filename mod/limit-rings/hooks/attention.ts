@@ -28,6 +28,7 @@ export const ATTENTION_TEXT = {
     waitingHeader: (n: number) => `Waiting ${n}`,
     workingHeader: (n: number) => `Working ${n}`,
     more: (n: number) => `${n} more`,
+    less: 'Show less',
     minutes: (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`),
   },
   ru: {
@@ -37,6 +38,7 @@ export const ATTENTION_TEXT = {
     waitingHeader: (n: number) => `Ждут ${n}`,
     workingHeader: (n: number) => `В работе ${n}`,
     more: (n: number) => `ещё ${n}`,
+    less: 'Свернуть',
     minutes: (m: number) => (m < 60 ? `${m} мин` : `${Math.floor(m / 60)} ч${m % 60 ? ` ${m % 60} мин` : ''}`),
   },
 } as const
@@ -176,21 +178,28 @@ export const sameSessions = (a: Attention | null, b: Attention | null) =>
   JSON.stringify(a?.sessions ?? []) === JSON.stringify(b?.sessions ?? [])
 
 // A column of at most `max` rows: all its sessions when they fit, else one row less and a count.
+// An opened column (`ещё N` pressed) shows every session.
 function column(sessions: readonly AttentionSession[], max: number) {
   const shown = sessions.length <= max ? sessions : sessions.slice(0, Math.max(0, max - 1))
-  return { shown: [...shown], hidden: sessions.length - shown.length }
+  return { shown: [...shown], hidden: sessions.length - shown.length, canCollapse: false }
+}
+
+/** All of a column when the person opened it and it holds more than `max`, else the column as usual. */
+export function openedColumn<T extends { shown: AttentionSession[]; hidden: number; canCollapse: boolean }>(
+  band: T, all: readonly AttentionSession[], isOpen: boolean, max = MAX_ROWS): T {
+  return isOpen && all.length > max ? { ...band, shown: [...all], hidden: 0, canCollapse: true } : band
 }
 
 /** The sessions waiting on the person, all but the band's own, in the app's order. */
 export function bandSessions(a: Attention | null, ownId: string, max = MAX_ROWS) {
   const others = (a?.sessions ?? []).filter(s => s.cliId !== ownId && s.state !== 'working')
-  return { ...column(others, max), total: others.length, isBlocking: others.some(s => s.state !== 'done') }
+  return { ...column(others, max), all: others, total: others.length, isBlocking: others.some(s => s.state !== 'done') }
 }
 
 /** The other sessions at work now, the longest at work first, as the app lists them. */
 export function workingBand(a: Attention | null, ownId: string, max = MAX_ROWS) {
   const others = (a?.sessions ?? []).filter(s => s.cliId !== ownId && s.state === 'working')
-  return { ...column(others, max), total: others.length }
+  return { ...column(others, max), all: others, total: others.length }
 }
 
 export const minutesWaiting = (since: number, now: number) => Math.max(0, Math.floor((now - since) / 60_000))
@@ -220,6 +229,9 @@ export function bellSvg(color: string): string {
 
 /** The band's link to a session: https, so the desktop draws it, and answered by the mod. */
 export const openHref = (s: AttentionSession) => `https://limit-rings.invalid/open/${s.id}`
+/** The `ещё N` / `Свернуть` link of a column: a press opens the column to all its sessions or closes it. */
+export const toggleHref = (column: BandColumn) => `https://limit-rings.invalid/toggle/${column}`
+export type BandColumn = 'working' | 'attention'
 
 /** A title as markdown text: its markdown characters escaped, so it stays one link's text. */
 export const markdownText = (t: string) => t.replace(/[\\`*_[\]()<>#!|~]/g, c => `\\${c}`)

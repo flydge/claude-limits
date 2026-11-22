@@ -102,7 +102,8 @@ private func latestByCli(_ apps: [AppSession]) -> [String: AppSession] {
 /// mid-turn (the app quit or crashed before `session.end`), not one still at work.
 let workingStaleAfter: TimeInterval = 7200
 
-/// Sessions of the Claude app at work now, for the band's second column; never in the bell.
+/// Sessions of the Claude app at work now, for the band's second column and the bell's second list;
+/// never counted as waiting, never reminded.
 /// The longest at work first.
 func workingSessions(states: [SessionStateFile], apps: [AppSession], now: TimeInterval) -> [WaitingSession] {
     let byCli = latestByCli(apps)
@@ -114,15 +115,17 @@ func workingSessions(states: [SessionStateFile], apps: [AppSession], now: TimeIn
     .sorted { $0.since != $1.since ? $0.since < $1.since : $0.title < $1.title }
 }
 
-/// What the bell shows: nothing when no session waits; orange while one is blocked, green
-/// when they are only done.
+/// What the bell shows: nothing when no session waits or works; the number waiting, orange while one
+/// is blocked, green when they are only done; blue with the number at work when none waits.
 struct Bell: Equatable {
     let count: Int
     let isBlocking: Bool
+    var working: Int = 0
 }
 
-func bell(_ sessions: [WaitingSession]) -> Bell? {
-    sessions.isEmpty ? nil : Bell(count: sessions.count, isBlocking: sessions.contains { $0.state.isBlocking })
+func bell(_ sessions: [WaitingSession], working: Int = 0) -> Bell? {
+    sessions.isEmpty && working == 0
+        ? nil : Bell(count: sessions.count, isBlocking: sessions.contains { $0.state.isBlocking }, working: working)
 }
 
 /// Sessions to remind of now: each waiting spell once, when it passes `reminderAfter`.
@@ -135,22 +138,25 @@ func remindersDue(_ sessions: [WaitingSession], reminded: Set<String>, startedAt
 }
 
 struct AttentionStrings {
-    let permission, question, decision, done, minutes, untitled, tooltip, reminderTitle: String
+    let permission, question, decision, done, working, minutes, untitled, tooltip, reminderTitle: String
+    let waitingHeader, workingHeader: (Int) -> String
 
     static func of(_ lang: Lang) -> AttentionStrings {
         switch lang {
         case .ru:
             return AttentionStrings(permission: "нужно разрешение", question: "вопрос", decision: "ждёт решения",
-                                    done: "готово",
+                                    done: "готово", working: "в работе",
                                     minutes: "мин", untitled: "Сессия без названия",
-                                    tooltip: "Сессии Claude, которые ждут ответа",
-                                    reminderTitle: "Claude ждёт ответа")
+                                    tooltip: "Сессии Claude: ждут ответа и в работе",
+                                    reminderTitle: "Claude ждёт ответа",
+                                    waitingHeader: { "Ждут \($0)" }, workingHeader: { "В работе \($0)" })
         case .en:
             return AttentionStrings(permission: "needs permission", question: "has a question",
-                                    decision: "needs your decision", done: "done",
+                                    decision: "needs your decision", done: "done", working: "working",
                                     minutes: "min", untitled: "Untitled session",
-                                    tooltip: "Claude sessions waiting for you",
-                                    reminderTitle: "Claude is waiting for you")
+                                    tooltip: "Claude sessions waiting for you and at work",
+                                    reminderTitle: "Claude is waiting for you",
+                                    waitingHeader: { "Waiting \($0)" }, workingHeader: { "Working \($0)" })
         }
     }
 
@@ -159,6 +165,7 @@ struct AttentionStrings {
         case .permission: return permission
         case .question: return question
         case .decision: return decision
+        case .working: return working
         default: return done
         }
     }

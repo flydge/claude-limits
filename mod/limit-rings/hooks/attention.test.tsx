@@ -185,7 +185,7 @@ test('the band leaves out its own session; a full column gives its last row to a
   const { shown, hidden, total } = bandSessions(five, 'cli-other')
   expect(shown.map(s => s.cliId)).toEqual(['cli-1', 'cli-2', 'cli-3'])
   expect([hidden, total]).toEqual([2, 5])
-  expect(bandSessions(null, 'cli-1')).toEqual({ shown: [], hidden: 0, total: 0, isBlocking: false })
+  expect(bandSessions(null, 'cli-1')).toEqual({ shown: [], all: [], hidden: 0, total: 0, isBlocking: false, canCollapse: false })
 })
 
 const mixed: Attention = parseAttention(JSON.stringify({
@@ -362,5 +362,35 @@ test('the band draws the sessions at work beside the waiting ones', async ($, on
     'working-open-local_3', 'working-open-local_4', 'working-open-local_5',
     'attention-open-local_1', 'attention-open-local_2',
   ])
+  await ui.unmount()
+})
+
+test('ещё N opens the column to every session, Свернуть closes it', async ($, on) => {
+  const clock = mock.clock(on)
+  on('session.id', () => ({ value: 'cli-other' }))
+  on('state.get', ($, e, next) =>
+    e.plugin === 'limit-rings' && e.key === 'attention'
+      ? { value: { value: { ...five, measuredAt: clock.now() }, version: 1 } }
+      : next(e))
+  const ui = await $.ui.mount({
+    plugin: 'limit-rings',
+    surface: 'desktop',
+    component: 'AbovePrompt',
+    props: {
+      hasSurvey: false, isWorking: false, maxRows: 20, bodyColumns: 120,
+      scroll: { offset: 0, bodyRows: 19 }, view: {},
+    },
+  })
+  const opens = async () => (await ui.findAll({ type: 'Markdown' }))
+    .map(r => r.key).filter(k => String(k).startsWith('attention-open-'))
+  expect(await opens()).toHaveLength(3)
+  const more = await ui.find({ type: 'Markdown', key: 'attention-more' })
+  expect((more?.props as { text: string }).text).toBe('[2 more](https://limit-rings.invalid/toggle/attention)')
+  await ui.press({ key: 'attention-more', link: { href: 'https://limit-rings.invalid/toggle/attention' } })
+  expect(await opens()).toHaveLength(5)
+  const less = await ui.find({ type: 'Markdown', key: 'attention-more' })
+  expect((less?.props as { text: string }).text).toBe('[Show less](https://limit-rings.invalid/toggle/attention)')
+  await ui.press({ key: 'attention-more', link: { href: 'https://limit-rings.invalid/toggle/attention' } })
+  expect(await opens()).toHaveLength(3)
   await ui.unmount()
 })

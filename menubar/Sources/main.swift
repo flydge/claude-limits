@@ -21,12 +21,12 @@ if arguments.count == 2, arguments[1] == "--attention-json" {
     print(attentionJSON(AttentionFiles.listed(), updatedAt: Date().timeIntervalSince1970))
     exit(0)
 }
-// Prints what the bell's menu would show:  ClaudeLimits --attention
+// Prints what the bell's menu would show, the waiting then those at work:  ClaudeLimits --attention
 if arguments.count == 2, arguments[1] == "--attention" {
     let lang = Lang.resolve(override: ProcessInfo.processInfo.environment["CLAUDE_LIMITS_LANG"],
                             preferred: Locale.preferredLanguages)
     let now = Date().timeIntervalSince1970
-    for session in AttentionFiles.current() { print(attentionLine(session, now: now, lang: lang)) }
+    for session in AttentionFiles.listed() { print(attentionLine(session, now: now, lang: lang)) }
     exit(0)
 }
 // Prints what the system item's menu would show:  ClaudeLimits --system

@@ -1,9 +1,9 @@
 import AppKit
 import UserNotifications
 
-// Third menu bar item: a bell with the number of Claude sessions waiting on the person,
-// shown only while one waits. Its menu lists them; a row opens its session in the Claude
-// app. A session waiting five minutes brings one notification, which opens it too. Every
+// Third menu bar item: a bell with the number of Claude sessions waiting on the person (blue with
+// the number at work when none waits), shown while one waits or works. Its menu lists the waiting
+// ones, then those at work; a row opens its session in the Claude app. A session waiting five minutes brings one notification, which opens it too. Every
 // 2 s the list also goes to ~/.claude/attention.json for the desktop mod.
 
 enum AttentionFiles {
@@ -91,6 +91,7 @@ final class AttentionItem: NSObject, NSMenuDelegate, UNUserNotificationCenterDel
     private let startedAt = Date().timeIntervalSince1970
     private var timer: Timer?
     private var sessions: [WaitingSession] = []
+    private var working: [WaitingSession] = []
     private var reminded: Set<String> = []
 
     init(lang: Lang) {
@@ -125,11 +126,12 @@ final class AttentionItem: NSObject, NSMenuDelegate, UNUserNotificationCenterDel
         let states = AttentionFiles.readStates()
         let apps = cache.sessions()
         sessions = waitingSessions(states: states, apps: apps, claudeIsFrontmost: AttentionFiles.claudeIsFrontmost())
-        let json = attentionJSON(sessions + workingSessions(states: states, apps: apps, now: now), updatedAt: now)
+        working = workingSessions(states: states, apps: apps, now: now)
+        let json = attentionJSON(sessions + working, updatedAt: now)
         try? FileManager.default.createDirectory(at: AttentionFiles.listFile.deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)
         try? Data((json + "\n").utf8).write(to: AttentionFiles.listFile, options: .atomic)
-        draw(bell(sessions))
+        draw(bell(sessions, working: working.count))
         remind(now: now)
     }
 
@@ -175,11 +177,28 @@ final class AttentionItem: NSObject, NSMenuDelegate, UNUserNotificationCenterDel
     private func rebuildMenu() {
         let now = Date().timeIntervalSince1970
         menu.removeAllItems()
-        for session in sessions {
+        let strings = AttentionStrings.of(lang)
+        let header = { (title: String) in
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            self.menu.addItem(item)
+        }
+        if !sessions.isEmpty { header(strings.waitingHeader(sessions.count)) }
+        for session in sessions { addRow(session, now: now) }
+        if !working.isEmpty {
+            if !sessions.isEmpty { menu.addItem(.separator()) }
+            header(strings.workingHeader(working.count))
+        }
+        for session in working { addRow(session, now: now) }
+    }
+
+    private func addRow(_ session: WaitingSession, now: TimeInterval) {
             let font = NSFont.menuFont(ofSize: 0)
             let line = attentionLine(session, now: now, lang: lang)
+            let color: NSColor = session.state == .working ? .systemBlue
+                : session.state.isBlocking ? .systemOrange : .systemGreen
             let text = NSMutableAttributedString(string: "● ", attributes: [
-                .font: font, .foregroundColor: session.state.isBlocking ? NSColor.systemOrange : NSColor.systemGreen,
+                .font: font, .foregroundColor: color,
             ])
             text.append(NSAttributedString(string: line, attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
             let item = NSMenuItem(title: line, action: #selector(openSession(_:)), keyEquivalent: "")
@@ -187,7 +206,6 @@ final class AttentionItem: NSObject, NSMenuDelegate, UNUserNotificationCenterDel
             item.representedObject = session.link
             item.target = self
             menu.addItem(item)
-        }
     }
 
     @objc private func openSession(_ sender: NSMenuItem) {

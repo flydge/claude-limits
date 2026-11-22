@@ -10,7 +10,8 @@ few lines at the end.
   5-hour and weekly limit bars in the terminal Claude Code status line.
 - `~/Applications/ClaudeLimits.app` with a user LaunchAgent `com.flydge.claude-limits`:
   two rings in the macOS menu bar, started at login, beside them memory and disk rings, and a bell
-  with the number of Claude app sessions waiting on the user, shown only while one waits.
+  with the number of Claude app sessions waiting on the user (blue with the number at work when none
+  waits); its menu lists the waiting sessions, then those at work.
 - The Claude Code plugin `limit-rings@flydge` from the marketplace `flydge/claude-limits`:
   one row of rings above the prompt in the Claude desktop app's Code tab, and above it two columns
   with the other sessions at work and those waiting on the user, each title a link that opens it.
@@ -116,11 +117,13 @@ ClaudeLimits.app --every 2 s--> ~/.claude/attention.json --> mod/limit-rings -->
   `updated_at`, `sessions` with `id`, `cli_id`, `title`, `state`, `since`, `link`). After the waiting ones the
   file lists the sessions at work (`workingSessions`, state `working`, the longest at work first): known to the
   app, not archived, and dropped once neither the state file nor the app's `lastActivityAt` moved for 2 h
-  (`workingStaleAfter`: a session that died mid-turn). They never count in the bell or its reminders. A link is
+  (`workingStaleAfter`: a session that died mid-turn). They never count in the bell's number while one waits or in its
+  reminders; the bell's menu lists them under their own heading, and with none waiting the bell turns blue with their number (0.7.0). A link is
   `claude://claude.ai/epitaxy/<local_ id>`; nothing else is opened. One notification per waiting spell
   after 5 min (`reminderAfter`), none for a spell that passed it before the app started. The band draws
   the other sessions in two columns, at work on the left and waiting on the right, at most 4 rows each (a full
-  column gives its last row to `ещё N`), and below them one row of rings against the prompt: the limits with
+  column gives its last row to `ещё N`, a link that opens the column to every session until `Свернуть`; the `opened`
+  state, 0.7.0), and below them one row of rings against the prompt: the limits with
   their reset time (`5ч 03:10`, `нед пт 10:00`), then CPU and GPU with the value inside the ring
   alone, RAM and SSD with what is free beside it (`RAM 18,7 ГБ`); a ring’s details are a hidden row above it that the pointer on the ring reveals (`hover` scope),
   and warnings get rows of their own only while they hold. The band runs `ClaudeLimits --attention-json` itself only when the

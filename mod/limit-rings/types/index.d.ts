@@ -46,6 +46,8 @@ declare module 'claude-code' {
       minute: number
       system: System | null
       attention: Attention | null
+      /** Columns the person opened with `ещё N`, all their sessions shown until `Свернуть`. */
+      opened: { working: boolean; attention: boolean }
     }
   }
 }

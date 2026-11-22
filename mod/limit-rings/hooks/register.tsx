@@ -15,6 +15,9 @@ import {
   minutesWaiting,
   nextState,
   openHref,
+  openedColumn,
+  toggleHref,
+  type BandColumn,
   parseAttention,
   sameSessions,
   shortTitle,
@@ -53,6 +56,7 @@ const limits = atom({ plugin: 'limit-rings', key: 'limits' } as const, null as L
 const minute = atom({ plugin: 'limit-rings', key: 'minute' } as const, 0)
 const system = atom({ plugin: 'limit-rings', key: 'system' } as const, null as System | null)
 const attention = atom({ plugin: 'limit-rings', key: 'attention' } as const, null as Attention | null)
+const opened = atom({ plugin: 'limit-rings', key: 'opened' } as const, { working: false, attention: false })
 
 const APP_BIN = 'Applications/ClaudeLimits.app/Contents/MacOS/ClaudeLimits'
 
@@ -226,8 +230,11 @@ export const register: Register = on => {
     const sys = await read($, system)
     const listed = await read($, attention)
     const ownId = await $.session.id().catch(() => '')
-    const waiting = bandSessions(listed, ownId)
-    const working = workingBand(listed, ownId)
+    const open = await read($, opened)
+    const waitingAll = bandSessions(listed, ownId)
+    const workingAll = workingBand(listed, ownId)
+    const waiting = openedColumn(waitingAll, waitingAll.all, open.attention)
+    const working = openedColumn(workingAll, workingAll.all, open.working)
     await read($, minute)
     if (!reading && !sys && waiting.total === 0 && working.total === 0) return next(e)
 
@@ -253,15 +260,21 @@ export const register: Register = on => {
         <Text size="footnote" dimColor>{a.minutes(minutesWaiting(s.since, now))}</Text>
       </Box>
     )
+    // `ещё N` opens the column to every session, `Свернуть` closes it again: a link like the titles.
+    const toggle = (column: BandColumn, label: string) => (
+      <Markdown key={`${column}-more`} text={`[${markdownText(label)}](${toggleHref(column)})`}
+        onLinkPress={() => update($, opened, o => ({ ...o, [column]: !o[column] }))}
+        pressableLinks={[toggleHref(column)]} />
+    )
     const sessionColumn = (key: string, color: string, header: string, list: AttentionSession[], hidden: number,
-      prefix: string, dots: boolean) => (
+      prefix: BandColumn, dots: boolean, canCollapse: boolean) => (
       <Box key={key} flexDirection="column" rowGap="xs" width="50%" flexShrink={1} minWidth={0}>
         <Box flexDirection="row" alignItems="center" columnGap="sm">
           <Svg source={dotSvg(color)} alt={header} width={8} height={8} />
           <Text size="footnote" dimColor>{header}</Text>
         </Box>
         {list.map(s => sessionRow(prefix, s, dots))}
-        {hidden > 0 ? <Text key={`${prefix}-more`} size="footnote" dimColor>{a.more(hidden)}</Text> : null}
+        {hidden > 0 ? toggle(prefix, a.more(hidden)) : canCollapse ? toggle(prefix, a.less) : null}
       </Box>
     )
     if (waiting.total > 0 || working.total > 0) {
@@ -269,11 +282,11 @@ export const register: Register = on => {
         <Box key="sessions" flexDirection="row" alignItems="flex-start" columnGap="lg" width="100%">
           {working.total > 0
             ? sessionColumn('working', COLORS.work, a.workingHeader(working.total), working.shown, working.hidden,
-              'working', false)
+              'working', false, working.canCollapse)
             : <Box key="working" width="50%" />}
           {waiting.total > 0
             ? sessionColumn('attention', waiting.isBlocking ? COLORS.warn : COLORS.ok, a.waitingHeader(waiting.total),
-              waiting.shown, waiting.hidden, 'attention', true)
+              waiting.shown, waiting.hidden, 'attention', true, waiting.canCollapse)
             : <Box key="attention" width="50%" />}
         </Box>,
       )
