@@ -8,6 +8,7 @@ import UserNotifications
 final class SystemItem: NSObject, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
+    private let limitsToggle: NSMenuItem
     private let lang: Lang
     private var timer: Timer?
     private var memory: MemoryReading?
@@ -26,7 +27,8 @@ final class SystemItem: NSObject, NSMenuDelegate {
         return URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
     }()
 
-    init(lang: Lang) {
+    init(lang: Lang, limitsToggle: NSMenuItem) {
+        self.limitsToggle = limitsToggle
         self.lang = lang
         super.init()
     }
@@ -135,6 +137,8 @@ final class SystemItem: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
         menu.addItem(noteItem(text.showInMenuBar, indented: false))
+        limitsToggle.indentationLevel = 1
+        menu.addItem(limitsToggle)
         for ring in SystemRing.allCases {
             let item = NSMenuItem(title: ringName(ring, lang: lang), action: #selector(toggleRing(_:)), keyEquivalent: "")
             item.target = self
@@ -148,6 +152,9 @@ final class SystemItem: NSObject, NSMenuDelegate {
         let monitor = NSMenuItem(title: text.activityMonitor, action: #selector(openActivityMonitor), keyEquivalent: "")
         monitor.target = self
         menu.addItem(monitor)
+        let quit = NSMenuItem(title: Strings.of(lang).quit, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        quit.target = NSApp
+        menu.addItem(quit)
     }
 
     @objc private func openActivityMonitor() {

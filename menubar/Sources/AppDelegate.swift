@@ -18,6 +18,8 @@ func seedStatusItemPosition(_ name: String) {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
+    private let limitsName = "claude-limits.limits"
+    private let showLimitsKey = "showClaudeLimitsInMenuBar"
     private var timer: Timer?
     private var system: SystemItem?
     private var attention: AttentionItem?
@@ -31,23 +33,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The default names (Item-0, Item-1…) are the same in every app and macOS remembers a position by name,
         // so after a relaunch the rings could land under the notch. A name of our own keeps them where they were.
-        seedStatusItemPosition("claude-limits.limits")
-        statusItem.autosaveName = "claude-limits.limits"
+        UserDefaults.standard.register(defaults: [showLimitsKey: true])
+        seedStatusItemPosition(limitsName)
+        statusItem.autosaveName = limitsName
         menu.autoenablesItems = false
         menu.delegate = self
         statusItem.menu = menu
         statusItem.button?.toolTip = Strings.of(lang).tooltip
-        refresh()
+        setLimitsVisible(UserDefaults.standard.bool(forKey: showLimitsKey))
         timer = Timer.scheduledTimer(timeInterval: 30, target: self, selector: #selector(tick),
                                      userInfo: nil, repeats: true)
         // The digits are drawn in labelColor: redraw at once when the theme flips.
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(tick), name: Notification.Name("AppleInterfaceThemeChangedNotification"),
             object: nil)
-        system = SystemItem(lang: lang)
+        let limitsToggle = NSMenuItem(title: SystemStrings.of(lang).claudeLimits,
+                                      action: #selector(toggleLimits(_:)), keyEquivalent: "")
+        limitsToggle.target = self
+        limitsToggle.state = statusItem.isVisible ? .on : .off
+        system = SystemItem(lang: lang, limitsToggle: limitsToggle)
         system?.start()
         attention = AttentionItem(lang: lang)
         attention?.start()
+    }
+
+    @objc private func toggleLimits(_ sender: NSMenuItem) {
+        let visible = !statusItem.isVisible
+        UserDefaults.standard.set(visible, forKey: showLimitsKey)
+        setLimitsVisible(visible)
+        sender.state = visible ? .on : .off
+    }
+
+    private func setLimitsVisible(_ visible: Bool) {
+        if visible {
+            seedStatusItemPosition(limitsName)
+            statusItem.isVisible = true
+            refresh()
+        } else {
+            // AppKit may clear the user's dragged position when it hides the item.
+            let key = "NSStatusItem Preferred Position \(limitsName)"
+            let position = UserDefaults.standard.object(forKey: key)
+            statusItem.isVisible = false
+            if let position { UserDefaults.standard.set(position, forKey: key) }
+        }
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -59,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func refresh() {
+        guard statusItem.isVisible else { return }
         let snapshot = (try? Data(contentsOf: fileURL)).flatMap(parseSnapshot)
         let now = Date().timeIntervalSince1970
         let five = ringState(snapshot?.fiveHour, updatedAt: snapshot?.updatedAt, now: now)

@@ -171,7 +171,7 @@ func groupProcesses(_ processes: [(path: String, footprint: UInt64)], limit: Int
 }
 
 struct SystemStrings {
-    let showInMenuBar: String
+    let showInMenuBar, claudeLimits: String
     let memory, disk, pressure, compressed, swap, free, used, of, unit, top, activityMonitor, tooltip: String
     let normal, high, critical, memoryHint, diskHint, memoryAlert, diskAlert: String
     let available, usedByMonitor, gpuHolds, gpuAllocated, queue, running, waiting: String
@@ -179,7 +179,7 @@ struct SystemStrings {
     static func of(_ lang: Lang) -> SystemStrings {
         switch lang {
         case .ru:
-            return SystemStrings(showInMenuBar: "Показывать в строке меню", memory: "Память", disk: "Диск", pressure: "давление", compressed: "сжато",
+            return SystemStrings(showInMenuBar: "Показывать в строке меню", claudeLimits: "Лимиты Claude", memory: "Память", disk: "Диск", pressure: "давление", compressed: "сжато",
                                  swap: "своп", free: "свободно", used: "занято", of: "из", unit: "ГБ",
                                  top: "Больше всего памяти", activityMonitor: "Открыть Мониторинг системы",
                                  tooltip: "Память и диск", normal: "норма", high: "высокое", critical: "критическое",
@@ -189,7 +189,7 @@ struct SystemStrings {
                                  available: "доступно", usedByMonitor: "в Мониторинге занято", gpuHolds: "держит", gpuAllocated: "выделено",
                                  queue: "Очередь GPU", running: "идут", waiting: "ждут")
         case .en:
-            return SystemStrings(showInMenuBar: "Show in the menu bar", memory: "Memory", disk: "Disk", pressure: "pressure", compressed: "compressed",
+            return SystemStrings(showInMenuBar: "Show in the menu bar", claudeLimits: "Claude limits", memory: "Memory", disk: "Disk", pressure: "pressure", compressed: "compressed",
                                  swap: "swap", free: "free", used: "used", of: "of", unit: "GB",
                                  top: "Top memory", activityMonitor: "Open Activity Monitor",
                                  tooltip: "Memory and disk", normal: "normal", high: "high", critical: "critical",
