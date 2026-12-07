@@ -180,17 +180,19 @@ let listed = waitingSessions(states: [
     state(7, .permission, since: now - 999),    // a terminal session: no app file
     state(6, .done, since: now - 120),          // opened after it finished
 ], apps: apps, claudeIsFrontmost: false)
-check("waiting order and filter", listed.map(\.id), ["local_5", "local_2"])
+check("waiting order and filter", listed.map(\.id), ["local_5", "local_2", "local_1"])
 check("waiting link", listed.first?.link, "claude://claude.ai/epitaxy/local_5")
-check("done is hidden in frontmost app",
+check("done on screen in a frontmost app is seen",
       waitingSessions(states: [state(6, .done, since: now - 30)], apps: apps, claudeIsFrontmost: true).count, 0)
-check("done is hidden in background app too",
-      waitingSessions(states: [state(6, .done, since: now - 30)], apps: apps, claudeIsFrontmost: false).count, 0)
+check("done on screen in a background app waits",
+      waitingSessions(states: [state(6, .done, since: now - 30)], apps: apps, claudeIsFrontmost: false).map(\.id),
+      ["local_6"])
 check("blocking on screen still waits",
       waitingSessions(states: [state(6, .permission, since: now - 30)], apps: apps, claudeIsFrontmost: true).count, 1)
 
 check("bell hidden", bell([]), nil)
-check("bell blocking", bell(listed), Bell(count: 2, isBlocking: true))
+check("bell blocking", bell(listed), Bell(count: 3, isBlocking: true))
+check("bell done only", bell(listed.filter { $0.state == .done }), Bell(count: 1, isBlocking: false))
 
 let started = now - 3_600
 let spell = waitingSessions(states: [state(5, .permission, since: now - 299)], apps: apps, claudeIsFrontmost: false)
@@ -218,8 +220,8 @@ let decided = waitingSessions(states: [
     state(2, .decision, since: now - 60),
     state(5, .question, since: now - 30),
 ], apps: apps, claudeIsFrontmost: false)
-check("decision and question shown, done excluded", decided.map(\.state), [.decision, .question])
-check("bell orange for a decision", bell(decided.filter { $0.state != .question }), Bell(count: 1, isBlocking: true))
+check("decision is orange, ahead of done", decided.map(\.state), [.decision, .question, .done])
+check("bell orange for a decision", bell(decided.filter { $0.state != .question }), Bell(count: 2, isBlocking: true))
 check("external done excluded, blocking kept",
       externalWaitingSessions(states: [
           ExternalSessionFile(id: "a", title: "Done task", state: .done, since: now - 10),
@@ -247,7 +249,7 @@ check("working order and filter", working.map(\.id), ["local_8", "local_5", "loc
 check("working state", working.first?.state, .working)
 check("working json state", attentionJSON([working[2]]).contains(#""state":"working""#), true)
 check("bell blue while only at work", bell([], working: 3), Bell(count: 0, isBlocking: false, working: 3))
-check("bell counts the waiting beside work", bell(listed, working: 2), Bell(count: 2, isBlocking: true, working: 2))
+check("bell counts the waiting beside work", bell(listed, working: 2), Bell(count: 3, isBlocking: true, working: 2))
 check("working line ru", attentionLine(working[0], now: now, lang: .ru), "S8 · в работе · 150 мин")
 
 
@@ -286,6 +288,61 @@ check("toggle off", toggled(.gpu, in: [.cpu, .gpu, .memory]), [.cpu, .memory])
 check("toggle on keeps order", toggled(.gpu, in: [.cpu, .disk]), [.cpu, .gpu, .disk])
 check("last ring stays", toggled(.memory, in: [.memory]), [.memory])
 check("ring names", SystemRing.allCases.map { ringName($0, lang: .ru) }, ["CPU", "GPU", "Память", "Диск"])
+
+// The app's verdict on a closed turn corrects the mod's state.
+func turned(_ n: Int, verdict: String?, closed: TimeInterval, open: Bool = false,
+            focused: TimeInterval = now - 90_000) -> AppSession {
+    AppSession(id: "local_\(n)", cliId: "cli-\(n)", title: "S\(n)", isArchived: false, lastFocusedAt: focused,
+               lastActivityAt: closed, turnEdgeAt: closed, isTurnOpen: open, verdict: verdict)
+}
+check("app verdict when it summarizes the last answer",
+      parseAppSession(Data(#"{"sessionId":"local_a","cliSessionId":"c","lastAssistantUuid":"u2","lastTurnEdgeAt":1760958000000,"postTurnSummary":{"status_category":"blocked","summarizes_uuid":"u2"}}"#.utf8))?.verdict, "blocked")
+check("no verdict while the summary is of an older answer",
+      parseAppSession(Data(#"{"sessionId":"local_a","cliSessionId":"c","lastAssistantUuid":"u3","postTurnSummary":{"status_category":"blocked","summarizes_uuid":"u2"}}"#.utf8))?.verdict, nil)
+check("open turn", parseAppSession(Data(#"{"sessionId":"local_a","cliSessionId":"c","turnOpenAt":1760958000000}"#.utf8))?.isTurnOpen, true)
+check("closed turn", parseAppSession(Data(#"{"sessionId":"local_a","cliSessionId":"c","turnOpenAt":null}"#.utf8))?.isTurnOpen, false)
+check("turn edge", parseAppSession(Data(#"{"sessionId":"local_a","cliSessionId":"c","lastTurnEdgeAt":1760958000000}"#.utf8))?.turnEdgeAt, now)
+
+let prose = waitingSessions(states: [state(1, .done, since: now - 60)],
+                            apps: [turned(1, verdict: "blocked", closed: now - 60)], claudeIsFrontmost: false, now: now)
+check("a question asked in prose is a decision", prose.map(\.state), [.decision])
+check("pending summary keeps the mod's done",
+      waitingSessions(states: [state(1, .done, since: now - 60)], apps: [turned(1, verdict: nil, closed: now - 60)],
+                      claudeIsFrontmost: false, now: now).map(\.state), [.done])
+check("a decision read after the turn still waits",
+      waitingSessions(states: [state(1, .done, since: now - 60)],
+                      apps: [turned(1, verdict: "blocked", closed: now - 60, focused: now - 10)],
+                      claudeIsFrontmost: false, now: now).map(\.state), [.decision])
+check("a month-old decision is dropped",
+      waitingSessions(states: [state(1, .done, since: now - 30 * 86_400)],
+                      apps: [turned(1, verdict: "blocked", closed: now - 30 * 86_400)], claudeIsFrontmost: false, now: now).count, 0)
+check("review_ready is done",
+      waitingSessions(states: [state(1, .done, since: now - 60)], apps: [turned(1, verdict: "review_ready", closed: now - 60)],
+                      claudeIsFrontmost: false, now: now).map(\.state), [.done])
+
+let bgApps = [turned(1, verdict: "review_ready", closed: now - 600)]
+check("background work after the turn stays at work",
+      workingSessions(states: [state(1, .working, since: now - 3_000)], apps: bgApps, now: now).map(\.id), ["local_1"])
+check("background work is not waiting yet",
+      waitingSessions(states: [state(1, .working, since: now - 3_000)], apps: bgApps, claudeIsFrontmost: false, now: now).count, 0)
+let stuckApps = [turned(1, verdict: "review_ready", closed: now - 2_400)]
+check("background past the ceiling follows the app",
+      waitingSessions(states: [state(1, .working, since: now - 7_000)], apps: stuckApps, claudeIsFrontmost: false, now: now).map(\.state),
+      [.done])
+check("background past the ceiling leaves work",
+      workingSessions(states: [state(1, .working, since: now - 7_000)], apps: stuckApps, now: now).count, 0)
+check("a new prompt in a background session is at work",
+      workingSessions(states: [state(1, .working, since: now - 7_000)],
+                      apps: [turned(1, verdict: "review_ready", closed: now - 5, open: true)], now: now).map(\.id), ["local_1"])
+check("a mod permission beats the verdict",
+      waitingSessions(states: [state(1, .permission, since: now - 60)], apps: [turned(1, verdict: "completed", closed: now - 600)],
+                      claudeIsFrontmost: false, now: now).map(\.state), [.permission])
+check("external decision expires after 12 h",
+      externalWaitingSessions(states: [ExternalSessionFile(id: "a", title: "Old", state: .decision, since: now - 50_000)], now: now).count, 0)
+check("external decision hidden once opened",
+      externalWaitingSessions(states: [ExternalSessionFile(id: "a", title: "Seen", state: .decision, since: now - 60, seenAt: now - 10)], now: now).count, 0)
+check("external fresh decision shows",
+      externalWaitingSessions(states: [ExternalSessionFile(id: "a", title: "Ask", state: .decision, since: now - 60)], now: now).count, 1)
 
 // A plan without the 5-hour limit
 let weekOnly = Snapshot(updatedAt: now, fiveHour: nil, sevenDay: LimitWindow(usedPercentage: 38, resetsAt: now + 3600))
