@@ -180,19 +180,17 @@ let listed = waitingSessions(states: [
     state(7, .permission, since: now - 999),    // a terminal session: no app file
     state(6, .done, since: now - 120),          // opened after it finished
 ], apps: apps, claudeIsFrontmost: false)
-check("waiting order and filter", listed.map(\.id), ["local_5", "local_2", "local_1"])
+check("waiting order and filter", listed.map(\.id), ["local_5", "local_2"])
 check("waiting link", listed.first?.link, "claude://claude.ai/epitaxy/local_5")
-check("done on screen in a frontmost app is seen",
+check("done is hidden in frontmost app",
       waitingSessions(states: [state(6, .done, since: now - 30)], apps: apps, claudeIsFrontmost: true).count, 0)
-check("done on screen in a background app waits",
-      waitingSessions(states: [state(6, .done, since: now - 30)], apps: apps, claudeIsFrontmost: false).map(\.id),
-      ["local_6"])
+check("done is hidden in background app too",
+      waitingSessions(states: [state(6, .done, since: now - 30)], apps: apps, claudeIsFrontmost: false).count, 0)
 check("blocking on screen still waits",
       waitingSessions(states: [state(6, .permission, since: now - 30)], apps: apps, claudeIsFrontmost: true).count, 1)
 
 check("bell hidden", bell([]), nil)
-check("bell blocking", bell(listed), Bell(count: 3, isBlocking: true))
-check("bell done only", bell(listed.filter { $0.state == .done }), Bell(count: 1, isBlocking: false))
+check("bell blocking", bell(listed), Bell(count: 2, isBlocking: true))
 
 let started = now - 3_600
 let spell = waitingSessions(states: [state(5, .permission, since: now - 299)], apps: apps, claudeIsFrontmost: false)
@@ -200,9 +198,9 @@ check("no reminder before five minutes", remindersDue(spell, reminded: [], start
 check("reminder at five minutes", remindersDue(spell, reminded: [], startedAt: started, now: now + 1).map(\.id), ["local_5"])
 check("one reminder per spell",
       remindersDue(spell, reminded: [spell[0].episode], startedAt: started, now: now + 600).count, 0)
-let next = waitingSessions(states: [state(5, .done, since: now + 60)], apps: apps, claudeIsFrontmost: false)
+let next = waitingSessions(states: [state(5, .question, since: now + 60)], apps: apps, claudeIsFrontmost: false)
 check("a new spell is reminded anew",
-      remindersDue(next, reminded: [spell[0].episode], startedAt: started, now: now + 360).map(\.state), [.done])
+      remindersDue(next, reminded: [spell[0].episode], startedAt: started, now: now + 360).map(\.state), [.question])
 check("no reminder for a spell that passed five minutes before start",
       remindersDue(spell, reminded: [], startedAt: now + 2, now: now + 600).count, 0)
 
@@ -220,8 +218,13 @@ let decided = waitingSessions(states: [
     state(2, .decision, since: now - 60),
     state(5, .question, since: now - 30),
 ], apps: apps, claudeIsFrontmost: false)
-check("decision is orange, ahead of done", decided.map(\.state), [.decision, .question, .done])
-check("bell orange for a decision", bell(decided.filter { $0.state != .question }), Bell(count: 2, isBlocking: true))
+check("decision and question shown, done excluded", decided.map(\.state), [.decision, .question])
+check("bell orange for a decision", bell(decided.filter { $0.state != .question }), Bell(count: 1, isBlocking: true))
+check("external done excluded, blocking kept",
+      externalWaitingSessions(states: [
+          ExternalSessionFile(id: "a", title: "Done task", state: .done, since: now - 10),
+          ExternalSessionFile(id: "b", title: "Ask user", state: .question, since: now - 20),
+      ], now: now).map(\.state), [.question])
 check("decision state file", parseStateFile(Data(#"{"session_id":"c","state":"decision","since":1}"#.utf8))?.state, .decision)
 check("decision line ru", attentionLine(decided[0], now: now, lang: .ru), "S2 · ждёт решения · 1 мин")
 check("decision line en", attentionLine(decided[0], now: now, lang: .en), "S2 · needs your decision · 1 min")
@@ -244,7 +247,7 @@ check("working order and filter", working.map(\.id), ["local_8", "local_5", "loc
 check("working state", working.first?.state, .working)
 check("working json state", attentionJSON([working[2]]).contains(#""state":"working""#), true)
 check("bell blue while only at work", bell([], working: 3), Bell(count: 0, isBlocking: false, working: 3))
-check("bell counts the waiting beside work", bell(listed, working: 2), Bell(count: 3, isBlocking: true, working: 2))
+check("bell counts the waiting beside work", bell(listed, working: 2), Bell(count: 2, isBlocking: true, working: 2))
 check("working line ru", attentionLine(working[0], now: now, lang: .ru), "S8 · в работе · 150 мин")
 
 

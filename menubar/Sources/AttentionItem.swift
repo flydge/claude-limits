@@ -15,6 +15,7 @@ enum AttentionFiles {
     }
 
     static let stateDir = url("CLAUDE_ATTENTION_DIR", "~/.claude/attention")
+    static let externalDir = url("GEMINI_ATTENTION_DIR", "~/.gemini-limits/attention")
     static let listFile = url("CLAUDE_ATTENTION_FILE", "~/.claude/attention.json")
     static let appSessionsDir = url("CLAUDE_APP_SESSIONS_DIR",
                                     "~/Library/Application Support/Claude/claude-code-sessions")
@@ -30,6 +31,30 @@ enum AttentionFiles {
                 return nil
             }
             return state
+        }
+    }
+
+    /// Antigravity hook state files (~/.gemini-limits/attention/*.json).
+    static func readExternalStates() -> [ExternalSessionFile] {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: externalDir, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "json" }.compactMap { file in
+            guard let data = try? Data(contentsOf: file), let state = parseExternalStateFile(data) else { return nil }
+            if state.state == .ended {
+                try? FileManager.default.removeItem(at: file)
+                return nil
+            }
+            return state
+        }
+    }
+
+    static func markExternalSeen(id: String, at now: TimeInterval) {
+        let file = externalDir.appendingPathComponent("\(id).json")
+        guard let data = try? Data(contentsOf: file),
+              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        object["seen_at"] = Int(now)
+        if let encoded = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) {
+            try? encoded.write(to: file, options: .atomic)
         }
     }
 
@@ -66,18 +91,37 @@ enum AttentionFiles {
     }
 
     static func current(cache: AppSessionCache = AppSessionCache()) -> [WaitingSession] {
-        waitingSessions(states: readStates(), apps: cache.sessions(), claudeIsFrontmost: claudeIsFrontmost())
+        let now = Date().timeIntervalSince1970
+        return mergeWaitingSessions(
+            waitingSessions(states: readStates(), apps: cache.sessions(), claudeIsFrontmost: claudeIsFrontmost()),
+            externalWaitingSessions(states: readExternalStates(), now: now)
+        )
     }
 
     /// What `attention.json` lists: the waiting sessions, then those at work.
     static func listed(cache: AppSessionCache = AppSessionCache()) -> [WaitingSession] {
+        let now = Date().timeIntervalSince1970
         let states = readStates()
         let apps = cache.sessions()
-        return waitingSessions(states: states, apps: apps, claudeIsFrontmost: claudeIsFrontmost())
-            + workingSessions(states: states, apps: apps, now: Date().timeIntervalSince1970)
+        let ext = readExternalStates()
+        return mergeWaitingSessions(
+                waitingSessions(states: states, apps: apps, claudeIsFrontmost: claudeIsFrontmost()),
+                externalWaitingSessions(states: ext, now: now))
+            + mergeWorkingSessions(
+                workingSessions(states: states, apps: apps, now: now),
+                externalWorkingSessions(states: ext, now: now))
     }
 
     static func open(_ link: String) {
+        if link.hasPrefix("antigravity://open/") {
+            let id = String(link.dropFirst("antigravity://open/".count))
+            markExternalSeen(id: id, at: Date().timeIntervalSince1970)
+            let appURL = URL(fileURLWithPath: "/Applications/Antigravity.app")
+            if FileManager.default.fileExists(atPath: appURL.path) {
+                NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration())
+            }
+            return
+        }
         guard link.hasPrefix("claude://claude.ai/epitaxy/local_"), let url = URL(string: link) else { return }
         NSWorkspace.shared.open(url)
     }
@@ -125,8 +169,13 @@ final class AttentionItem: NSObject, NSMenuDelegate, UNUserNotificationCenterDel
         let now = Date().timeIntervalSince1970
         let states = AttentionFiles.readStates()
         let apps = cache.sessions()
-        sessions = waitingSessions(states: states, apps: apps, claudeIsFrontmost: AttentionFiles.claudeIsFrontmost())
-        working = workingSessions(states: states, apps: apps, now: now)
+        let ext = AttentionFiles.readExternalStates()
+        sessions = mergeWaitingSessions(
+            waitingSessions(states: states, apps: apps, claudeIsFrontmost: AttentionFiles.claudeIsFrontmost()),
+            externalWaitingSessions(states: ext, now: now))
+        working = mergeWorkingSessions(
+            workingSessions(states: states, apps: apps, now: now),
+            externalWorkingSessions(states: ext, now: now))
         let json = attentionJSON(sessions + working, updatedAt: now)
         try? FileManager.default.createDirectory(at: AttentionFiles.listFile.deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)

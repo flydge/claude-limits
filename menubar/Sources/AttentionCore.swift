@@ -37,9 +37,10 @@ struct WaitingSession: Equatable {
     let title: String
     let state: AttentionState
     let since: TimeInterval
+    var linkOverride: String? = nil
 
-    /// Opens the session in the Claude app.
-    var link: String { "claude://claude.ai/epitaxy/\(id)" }
+    /// Opens the session in the Claude app, or in Antigravity when `linkOverride` is set.
+    var link: String { linkOverride ?? "claude://claude.ai/epitaxy/\(id)" }
     /// One waiting spell: a new state or a new start is a new one, reminded anew.
     var episode: String { "\(cliId)|\(state.rawValue)|\(Int(since))" }
 }
@@ -65,25 +66,16 @@ func parseAppSession(_ data: Data) -> AppSession? {
                       lastActivityAt: (object["lastActivityAt"] as? Double ?? 0) / 1000)
 }
 
-/// The sessions to show. A session shows while it waits for permission, an answer, a decision
-/// or a look at a finished turn, and only as a live session of the Claude app: one the app does not
-/// know (a terminal session) or keeps archived is left out. A finished turn counts as seen
-/// once the session was opened after it, or while it is the one on screen in a frontmost
-/// Claude app. Blocking sessions first, then finished ones; the longest waiting first.
+/// The sessions to show: only blocking orange states (permission, question, decision)
+/// for live non-archived Claude app sessions; finished (`done`) turns are excluded.
 func waitingSessions(states: [SessionStateFile], apps: [AppSession], claudeIsFrontmost: Bool) -> [WaitingSession] {
     let byCli = latestByCli(apps)
-    let onScreen = apps.max { $0.lastFocusedAt < $1.lastFocusedAt }?.id
     return states.compactMap { file -> WaitingSession? in
-        guard file.state.isBlocking || file.state == .done,
+        guard file.state.isBlocking,
               let app = byCli[file.cliId], !app.isArchived else { return nil }
-        if file.state == .done {
-            if app.lastFocusedAt > file.since { return nil }
-            if claudeIsFrontmost && app.id == onScreen { return nil }
-        }
         return WaitingSession(id: app.id, cliId: file.cliId, title: app.title, state: file.state, since: file.since)
     }
     .sorted {
-        if $0.state.isBlocking != $1.state.isBlocking { return $0.state.isBlocking }
         if $0.since != $1.since { return $0.since < $1.since }
         return $0.title < $1.title
     }
@@ -190,4 +182,63 @@ func attentionJSON(_ sessions: [WaitingSession], updatedAt: TimeInterval? = nil)
     guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
     else { return "{}" }
     return String(decoding: data, as: UTF8.self)
+}
+
+// MARK: - Antigravity (agy) sessions in the shared attention bell (~/.gemini-limits/attention/*.json)
+
+struct ExternalSessionFile: Equatable {
+    let id: String
+    let title: String
+    let state: AttentionState
+    let since: TimeInterval
+    var seenAt: TimeInterval = 0
+}
+
+let externalWorkingStaleAfter: TimeInterval = 900    // 15 min without hook activity
+let externalDoneExpireAfter: TimeInterval = 7_200    // 2 h for unclicked finished turns
+
+func parseExternalStateFile(_ data: Data) -> ExternalSessionFile? {
+    guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let id = object["session_id"] as? String, !id.isEmpty,
+          let state = (object["state"] as? String).flatMap(AttentionState.init(rawValue:)),
+          let since = (object["since"] as? NSNumber)?.doubleValue else { return nil }
+    let title = (object["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let seenAt = (object["seen_at"] as? NSNumber)?.doubleValue ?? 0
+    return ExternalSessionFile(id: id, title: title, state: state, since: since, seenAt: seenAt)
+}
+
+private func externalTitle(_ raw: String) -> String {
+    let clipped = raw.count > 38 ? String(raw.prefix(37)) + "…" : raw
+    return "Antigravity · \(clipped)"
+}
+
+func externalWaitingSessions(states: [ExternalSessionFile], now: TimeInterval) -> [WaitingSession] {
+    states.compactMap { file -> WaitingSession? in
+        guard !file.title.isEmpty, file.state.isBlocking else { return nil }
+        return WaitingSession(id: "agy_\(file.id)", cliId: "agy_\(file.id)",
+                              title: externalTitle(file.title), state: file.state, since: file.since,
+                              linkOverride: "antigravity://open/\(file.id)")
+    }
+}
+
+func externalWorkingSessions(states: [ExternalSessionFile], now: TimeInterval) -> [WaitingSession] {
+    states.compactMap { file -> WaitingSession? in
+        guard !file.title.isEmpty, file.state == .working,
+              now - file.since < externalWorkingStaleAfter else { return nil }
+        return WaitingSession(id: "agy_\(file.id)", cliId: "agy_\(file.id)",
+                              title: externalTitle(file.title), state: .working, since: file.since,
+                              linkOverride: "antigravity://open/\(file.id)")
+    }
+}
+
+func mergeWaitingSessions(_ a: [WaitingSession], _ b: [WaitingSession]) -> [WaitingSession] {
+    (a + b).sorted {
+        if $0.state.isBlocking != $1.state.isBlocking { return $0.state.isBlocking }
+        if $0.since != $1.since { return $0.since < $1.since }
+        return $0.title < $1.title
+    }
+}
+
+func mergeWorkingSessions(_ a: [WaitingSession], _ b: [WaitingSession]) -> [WaitingSession] {
+    (a + b).sorted { $0.since != $1.since ? $0.since < $1.since : $0.title < $1.title }
 }
