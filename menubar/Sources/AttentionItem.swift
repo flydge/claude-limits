@@ -245,6 +245,7 @@ final class AttentionItem: NSObject, NSMenuDelegate, UNUserNotificationCenterDel
             let font = NSFont.menuFont(ofSize: 0)
             let line = attentionLine(session, now: now, lang: lang)
             let color: NSColor = session.state == .working ? .systemBlue
+                : session.state == .permission ? .systemRed
                 : session.state.isBlocking ? .systemOrange : .systemGreen
             let text = NSMutableAttributedString(string: "● ", attributes: [
                 .font: font, .foregroundColor: color,

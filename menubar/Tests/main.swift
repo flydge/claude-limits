@@ -191,7 +191,17 @@ check("blocking on screen still waits",
       waitingSessions(states: [state(6, .permission, since: now - 30)], apps: apps, claudeIsFrontmost: true).count, 1)
 
 check("bell hidden", bell([]), nil)
-check("bell blocking", bell(listed), Bell(count: 3, isBlocking: true))
+check("bell red while a permission waits", bell(listed), Bell(count: 3, isBlocking: true, needsPermission: true))
+check("bell orange for a question alone", bell(listed.filter { $0.state != .permission }),
+      Bell(count: 2, isBlocking: true))
+check("a permission prompt tops an older question",
+      waitingSessions(states: [state(2, .question, since: now - 900), state(1, .done, since: now - 999),
+                               state(5, .permission, since: now - 10)], apps: apps, claudeIsFrontmost: false).map(\.id),
+      ["local_5", "local_2", "local_1"])
+check("merge keeps a permission first",
+      mergeWaitingSessions([WaitingSession(id: "q", cliId: "q", title: "q", state: .question, since: now - 900)],
+                           [WaitingSession(id: "p", cliId: "p", title: "p", state: .permission, since: now)]).map(\.id),
+      ["p", "q"])
 check("bell done only", bell(listed.filter { $0.state == .done }), Bell(count: 1, isBlocking: false))
 
 let started = now - 3_600
@@ -249,7 +259,7 @@ check("working order and filter", working.map(\.id), ["local_8", "local_5", "loc
 check("working state", working.first?.state, .working)
 check("working json state", attentionJSON([working[2]]).contains(#""state":"working""#), true)
 check("bell blue while only at work", bell([], working: 3), Bell(count: 0, isBlocking: false, working: 3))
-check("bell counts the waiting beside work", bell(listed, working: 2), Bell(count: 3, isBlocking: true, working: 2))
+check("bell counts the waiting beside work", bell(listed, working: 2), Bell(count: 3, isBlocking: true, working: 2, needsPermission: true))
 check("working line ru", attentionLine(working[0], now: now, lang: .ru), "S8 · в работе · 150 мин")
 
 

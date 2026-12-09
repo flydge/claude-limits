@@ -193,7 +193,10 @@ export function openedColumn<T extends { shown: AttentionSession[]; hidden: numb
 /** The sessions waiting on the person, all but the band's own, in the app's order. */
 export function bandSessions(a: Attention | null, ownId: string, max = MAX_ROWS) {
   const others = (a?.sessions ?? []).filter(s => s.cliId !== ownId && s.state !== 'working')
-  return { ...column(others, max), all: others, total: others.length, isBlocking: others.some(s => s.state !== 'done') }
+  return {
+    ...column(others, max), all: others, total: others.length, isBlocking: others.some(s => s.state !== 'done'),
+    needsPermission: others.some(s => s.state === 'permission'),
+  }
 }
 
 /** The other sessions at work now, the longest at work first, as the app lists them. */
@@ -211,7 +214,8 @@ export function shortTitle(title: string, lang: Lang, max = TITLE_MAX): string {
 }
 
 export function stateColor(state: AttentionState): string {
-  return state === 'done' ? COLORS.ok : state === 'working' ? COLORS.work : COLORS.warn
+  return state === 'done' ? COLORS.ok : state === 'working' ? COLORS.work
+    : state === 'permission' ? COLORS.danger : COLORS.warn
 }
 
 export function dotSvg(color: string): string {

@@ -58,10 +58,12 @@ enum RingIcon {
         return image
     }
 
-    /// The attention bell with the number of waiting sessions: orange while one is blocked,
-    /// green when they are only done; blue with the number at work when none waits.
+    /// The attention bell with the number of waiting sessions: red while one waits on a permission
+    /// prompt, orange while one is otherwise blocked, green when they are only done; blue with the
+    /// number at work when none waits.
     static func bellImage(_ bell: Bell) -> NSImage {
-        let color: NSColor = bell.count == 0 ? .systemBlue : bell.isBlocking ? .systemOrange : .systemGreen
+        let color: NSColor = bell.count == 0 ? .systemBlue : bell.needsPermission ? .systemRed
+            : bell.isBlocking ? .systemOrange : .systemGreen
         let text = NSAttributedString(string: "\(bell.count == 0 ? bell.working : bell.count)", attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold), .foregroundColor: color,
         ])

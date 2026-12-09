@@ -2,6 +2,7 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
 import type { Attention } from '../types'
+import { COLORS } from './limits'
 import {
   ATTENTION_TEXT,
   asksOf,
@@ -12,6 +13,7 @@ import {
   nextState,
   parseAttention,
   shortTitle,
+  stateColor,
   stateFileText,
   workInFlight,
   type AttentionEvent,
@@ -185,13 +187,21 @@ test('the band leaves out its own session; a full column gives its last row to a
   const { shown, hidden, total } = bandSessions(five, 'cli-other')
   expect(shown.map(s => s.cliId)).toEqual(['cli-1', 'cli-2', 'cli-3'])
   expect([hidden, total]).toEqual([2, 5])
-  expect(bandSessions(null, 'cli-1')).toEqual({ shown: [], all: [], hidden: 0, total: 0, isBlocking: false, canCollapse: false })
+  expect(bandSessions(null, 'cli-1')).toEqual({ shown: [], all: [], hidden: 0, total: 0, isBlocking: false, needsPermission: false, canCollapse: false })
 })
 
 const mixed: Attention = parseAttention(JSON.stringify({
   updated_at: t0 / 1000,
   sessions: [entry(1), entry(2, 'done'), entry(3, 'working'), entry(4, 'working'), entry(5, 'working')],
 }), t0)!
+
+test('a permission prompt is red, a question orange', () => {
+  expect(stateColor('permission')).toBe(COLORS.danger)
+  expect(stateColor('question')).toBe(COLORS.warn)
+  expect(stateColor('decision')).toBe(COLORS.warn)
+  expect(bandSessions(five, 'x').needsPermission).toBe(five.sessions.some(s => s.state === 'permission'))
+  expect(bandSessions(parseAttention(JSON.stringify({ sessions: [entry(3, 'question')] }), t0), 'x').needsPermission).toBe(false)
+})
 
 test('sessions at work are a column of their own, never counted as waiting', () => {
   expect(bandSessions(mixed, 'cli-4').shown.map(s => s.cliId)).toEqual(['cli-1', 'cli-2'])

@@ -55,7 +55,8 @@ limit shows only the weekly ring, in the band and the menu bar.
 
 **Sessions waiting on you.** A bell with a number appears in the menu bar while a session in the
 Claude app waits on you: for permission, with a question, for your decision on what it proposed,
-or with a finished task you have not opened yet. The first three are orange and come first; a
+or with a finished task you have not opened yet. A permission request is red and always comes first,
+and the bell turns red while one waits; a question or a decision is orange and comes next; a
 finished task is green. Its menu lists them, and picking one opens it in the Claude app. Above the prompt in
 the Claude app, the other waiting sessions show as buttons that do the same. A session that waits
 five minutes brings one notification. Sessions in the terminal are not listed.

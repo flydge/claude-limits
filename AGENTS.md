@@ -112,8 +112,8 @@ ClaudeLimits.app --every 2 s--> ~/.claude/attention.json --> mod/limit-rings -->
   reads those and, read-only, the Claude app's session files (`~/Library/Application Support/Claude/
   claude-code-sessions/*/*/local_*.json`: `sessionId`, `cliSessionId`, `title`, `isArchived`,
   `lastFocusedAt`), keeps waiting sessions the app knows and has not archived (terminal sessions drop
-  out), hides a `done` opened after it finished or on screen in a frontmost Claude app, puts the orange ones
-  (`permission`, `question`, `decision`) first, the longest waiting first, and every 2 s writes `~/.claude/attention.json` (`attentionJSON`:
+  out), hides a `done` opened after it finished or on screen in a frontmost Claude app, puts a red `permission`
+  first, then the orange ones (`question`, `decision`), then `done`, the longest waiting first in each, and every 2 s writes `~/.claude/attention.json` (`attentionJSON`:
   `updated_at`, `sessions` with `id`, `cli_id`, `title`, `state`, `since`, `link`). After the waiting ones the
   file lists the sessions at work (`workingSessions`, state `working`, the longest at work first): known to the
   app, not archived, and dropped once neither the state file nor the app's `lastActivityAt` moved for 2 h

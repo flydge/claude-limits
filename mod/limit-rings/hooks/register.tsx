@@ -285,7 +285,7 @@ export const register: Register = on => {
               'working', false, working.canCollapse)
             : <Box key="working" width="50%" />}
           {waiting.total > 0
-            ? sessionColumn('attention', waiting.isBlocking ? COLORS.warn : COLORS.ok, a.waitingHeader(waiting.total),
+            ? sessionColumn('attention', waiting.needsPermission ? COLORS.danger : waiting.isBlocking ? COLORS.warn : COLORS.ok, a.waitingHeader(waiting.total),
               waiting.shown, waiting.hidden, 'attention', true, waiting.canCollapse)
             : <Box key="attention" width="50%" />}
         </Box>,

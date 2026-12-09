@@ -10,6 +10,16 @@ enum AttentionState: String, Equatable {
 
     /// Orange, at the head of the list: the person's answer or decision is wanted.
     var isBlocking: Bool { self == .permission || self == .question || self == .decision }
+    /// Order in the lists: a permission prompt first (red), then a question or decision (orange),
+    /// then a finished turn (green), then work.
+    var rank: Int {
+        switch self {
+        case .permission: return 0
+        case .question, .decision: return 1
+        case .done: return 2
+        case .working, .ended: return 3
+        }
+    }
 }
 
 /// `~/.claude/attention/<cli id>.json`, as the mod writes it.
@@ -114,7 +124,8 @@ func effectiveState(_ file: SessionStateFile, _ app: AppSession, now: TimeInterv
 /// or a look at a finished turn, and only as a live session of the Claude app: one the app does not
 /// know (a terminal session) or keeps archived is left out. A finished turn counts as seen
 /// once the session was opened after it, or while it is the one on screen in a frontmost
-/// Claude app. Blocking sessions first, then finished ones; the longest waiting first.
+/// Claude app. Permission prompts first, then questions and decisions, then finished ones; the longest
+/// waiting first within each.
 func waitingSessions(states: [SessionStateFile], apps: [AppSession], claudeIsFrontmost: Bool,
                      now: TimeInterval = Date().timeIntervalSince1970) -> [WaitingSession] {
     let byCli = latestByCli(apps)
@@ -130,7 +141,7 @@ func waitingSessions(states: [SessionStateFile], apps: [AppSession], claudeIsFro
         return WaitingSession(id: app.id, cliId: file.cliId, title: app.title, state: state, since: since)
     }
     .sorted {
-        if $0.state.isBlocking != $1.state.isBlocking { return $0.state.isBlocking }
+        if $0.state.rank != $1.state.rank { return $0.state.rank < $1.state.rank }
         if $0.since != $1.since { return $0.since < $1.since }
         return $0.title < $1.title
     }
@@ -163,17 +174,20 @@ func workingSessions(states: [SessionStateFile], apps: [AppSession], now: TimeIn
     .sorted { $0.since != $1.since ? $0.since < $1.since : $0.title < $1.title }
 }
 
-/// What the bell shows: nothing when no session waits or works; the number waiting, orange while one
-/// is blocked, green when they are only done; blue with the number at work when none waits.
+/// What the bell shows: nothing when no session waits or works; the number waiting, red while one
+/// waits on a permission prompt, orange while one is otherwise blocked, green when they are only
+/// done; blue with the number at work when none waits.
 struct Bell: Equatable {
     let count: Int
     let isBlocking: Bool
     var working: Int = 0
+    var needsPermission: Bool = false
 }
 
 func bell(_ sessions: [WaitingSession], working: Int = 0) -> Bell? {
     sessions.isEmpty && working == 0
-        ? nil : Bell(count: sessions.count, isBlocking: sessions.contains { $0.state.isBlocking }, working: working)
+        ? nil : Bell(count: sessions.count, isBlocking: sessions.contains { $0.state.isBlocking }, working: working,
+                     needsPermission: sessions.contains { $0.state == .permission })
 }
 
 /// Sessions to remind of now: each waiting spell once, when it passes `reminderAfter`.
@@ -291,7 +305,7 @@ func externalWorkingSessions(states: [ExternalSessionFile], now: TimeInterval) -
 
 func mergeWaitingSessions(_ a: [WaitingSession], _ b: [WaitingSession]) -> [WaitingSession] {
     (a + b).sorted {
-        if $0.state.isBlocking != $1.state.isBlocking { return $0.state.isBlocking }
+        if $0.state.rank != $1.state.rank { return $0.state.rank < $1.state.rank }
         if $0.since != $1.since { return $0.since < $1.since }
         return $0.title < $1.title
     }

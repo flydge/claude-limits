@@ -21,6 +21,7 @@ enum Preview {
                                     (.memory, .normal(fraction: 0.93, level: .danger, label: "93")),
                                     (.disk, .normal(fraction: 0.98, level: .danger, label: "98"))]) },
             { RingIcon.systemImage([(.gpu, .empty), (.memory, .empty)]) },
+            { RingIcon.bellImage(Bell(count: 2, isBlocking: true, needsPermission: true)) },
             { RingIcon.bellImage(Bell(count: 2, isBlocking: true)) },
             { RingIcon.bellImage(Bell(count: 1, isBlocking: false)) },
             { RingIcon.bellImage(Bell(count: 0, isBlocking: false, working: 3)) },
