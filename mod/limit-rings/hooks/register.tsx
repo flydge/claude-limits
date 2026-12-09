@@ -10,7 +10,9 @@ import {
   asksOf,
   bandSessions,
   dotSvg,
-  isOpenableLink,
+  antigravityId,
+  openArgv,
+  seenStateText,
   markdownText,
   minutesWaiting,
   nextState,
@@ -61,7 +63,20 @@ const opened = atom({ plugin: 'limit-rings', key: 'opened' } as const, { working
 const APP_BIN = 'Applications/ClaudeLimits.app/Contents/MacOS/ClaudeLimits'
 
 function openSession($: Engine, link: string) {
-  if (isOpenableLink(link)) void $.process.run(['open', link], { timeoutMs: 5000 }).catch(() => undefined)
+  const argv = openArgv(link)
+  if (!argv) return
+  void $.process.run(argv, { timeoutMs: 5000 }).catch(() => undefined)
+  const agy = antigravityId(link)
+  if (agy) void markAntigravitySeen($, agy).catch(() => undefined)
+}
+
+// As the menu bar app does on a press: the turn the person opened stops waiting in the lists.
+async function markAntigravitySeen($: Engine, id: string) {
+  const home = await $.env.get('HOME')
+  if (!home) return
+  const file = `${home}/.gemini-limits/attention/${id}.json`
+  const text = seenStateText(await $.fs.read(file), await $.clock.now())
+  if (text) await $.fs.write(file, text)
 }
 
 type Engine = EngineInterface

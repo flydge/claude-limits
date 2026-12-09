@@ -155,9 +155,11 @@ export function stateFileText(sessionId: string, t: Tracker): string {
 }
 
 const LINK = /^claude:\/\/claude\.ai\/epitaxy\/local_[0-9a-f-]+$/
+// An Antigravity session the menu bar app lists beside the Claude ones (`antigravity://open/<id>`).
+const AGY_LINK = /^antigravity:\/\/open\/([0-9a-f-]+)$/
 const STATES: readonly string[] = ['permission', 'question', 'decision', 'done', 'working']
 
-// Only a link into the Claude app is kept: the band hands it to `open`.
+// Only a link into the Claude app or to an Antigravity session is kept: the band opens it (`openArgv`).
 export function parseAttention(text: string, now: number): Attention | null {
   let raw: any
   try {
@@ -171,7 +173,7 @@ export function parseAttention(text: string, now: number): Attention | null {
       (s: any) =>
         typeof s?.id === 'string' && typeof s.cli_id === 'string' && typeof s.title === 'string' &&
         STATES.includes(s.state) && typeof s.since === 'number' && Number.isFinite(s.since) &&
-        typeof s.link === 'string' && LINK.test(s.link),
+        typeof s.link === 'string' && isOpenableLink(s.link),
     )
     .map((s: any) => ({ id: s.id, cliId: s.cli_id, title: s.title, state: s.state, since: s.since * 1000, link: s.link }))
   const updated = typeof raw.updated_at === 'number' ? raw.updated_at : undefined
@@ -244,4 +246,26 @@ export type BandColumn = 'working' | 'attention'
 /** A title as markdown text: its markdown characters escaped, so it stays one link's text. */
 export const markdownText = (t: string) => t.replace(/[\\`*_[\]()<>#!|~]/g, c => `\\${c}`)
 
-export const isOpenableLink = (link: string) => LINK.test(link)
+export const isOpenableLink = (link: string) => LINK.test(link) || AGY_LINK.test(link)
+
+/** The Antigravity conversation a link names, or undefined for a Claude app link. */
+export const antigravityId = (link: string) => AGY_LINK.exec(link)?.[1]
+
+/** How a pressed link opens: a Claude app link as itself, an Antigravity one by opening the app,
+ * as its own URL scheme is not registered (the menu bar app does the same). */
+export function openArgv(link: string): string[] | undefined {
+  if (LINK.test(link)) return ['open', link]
+  if (AGY_LINK.test(link)) return ['open', '-b', 'com.google.antigravity']
+  return undefined
+}
+
+/** Its state file with `seen_at`, so the bell and the band stop listing a turn the person opened. */
+export function seenStateText(text: string, nowMs: number): string | undefined {
+  try {
+    const raw = JSON.parse(text)
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+    return JSON.stringify({ ...raw, seen_at: Math.round(nowMs / 1000) }) + '\n'
+  } catch {
+    return undefined
+  }
+}

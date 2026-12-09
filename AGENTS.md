@@ -119,7 +119,7 @@ ClaudeLimits.app --every 2 s--> ~/.claude/attention.json --> mod/limit-rings -->
   app, not archived, and dropped once neither the state file nor the app's `lastActivityAt` moved for 2 h
   (`workingStaleAfter`: a session that died mid-turn). They never count in the bell's number while one waits or in its
   reminders; the bell's menu lists them under their own heading, and with none waiting the bell turns blue with their number (0.7.0). A link is
-  `claude://claude.ai/epitaxy/<local_ id>`; nothing else is opened. One notification per waiting spell
+  `claude://claude.ai/epitaxy/<local_ id>`, or `antigravity://open/<id>` for an Antigravity session, which the bell and the band (0.7.3) both list and open by opening Antigravity and writing `seen_at` into its state file; nothing else is opened. One notification per waiting spell
   after 5 min (`reminderAfter`), none for a spell that passed it before the app started. The band draws
   the other sessions in two columns, at work on the left and waiting on the right, at most 4 rows each (a full
   column gives its last row to `ещё N`, a link that opens the column to every session until `Свернуть`; the `opened`

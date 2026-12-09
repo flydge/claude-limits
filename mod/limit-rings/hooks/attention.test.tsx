@@ -11,7 +11,9 @@ import {
   markdownText,
   minutesWaiting,
   nextState,
+  openArgv,
   parseAttention,
+  seenStateText,
   shortTitle,
   stateColor,
   stateFileText,
@@ -164,12 +166,13 @@ test('the state file', () => {
   })
 })
 
+const AGY = 'fc0ccc08-6e52-4ed1-afb4-c4feb50097cd'
 const link = (n: number) => `claude://claude.ai/epitaxy/local_0000000${n}-aaaa-bbbb-cccc-dddddddddddd`
 const entry = (n: number, state = 'permission') => ({
   id: `local_${n}`, cli_id: `cli-${n}`, title: `Session ${n}`, state, since: t0 / 1000 - n, link: link(n),
 })
 
-test('reads the gathered list and keeps only links into the Claude app', () => {
+test('reads the gathered list and keeps only links into the Claude app or Antigravity', () => {
   const text = JSON.stringify({
     updated_at: t0 / 1000,
     sessions: [
@@ -179,11 +182,13 @@ test('reads the gathered list and keeps only links into the Claude app', () => {
       { ...entry(3), link: 'file:///Applications/Calculator.app' },
       { ...entry(4), state: 'working' },
       { ...entry(5), title: 7 },
+      { ...entry(7, 'working'), id: 'agy_7', cli_id: 'agy_7', link: `antigravity://open/${AGY}` },
+      { ...entry(8), link: 'antigravity://open/../../x' },
     ],
   })
   const a = parseAttention(text, t0 + 1000)
   expect(a?.measuredAt).toBe(t0)
-  expect(a?.sessions.map(s => s.cliId)).toEqual(['cli-1', 'cli-2', 'cli-6', 'cli-4'])
+  expect(a?.sessions.map(s => s.cliId)).toEqual(['cli-1', 'cli-2', 'cli-6', 'cli-4', 'agy_7'])
   expect(a?.sessions[0]).toEqual({
     id: 'local_1', cliId: 'cli-1', title: 'Session 1', state: 'permission', since: t0 - 1000, link: link(1),
   })
@@ -415,5 +420,61 @@ test('ещё N opens the column to every session, Свернуть closes it', a
   expect((less?.props as { text: string }).text).toBe('[Show less](https://limit-rings.invalid/toggle/attention)')
   await ui.press({ key: 'attention-more', link: { href: 'https://limit-rings.invalid/toggle/attention' } })
   expect(await opens()).toHaveLength(3)
+  await ui.unmount()
+})
+
+test('an Antigravity link opens the Antigravity app, a Claude one itself, nothing else opens', () => {
+  expect(openArgv(link(1))).toEqual(['open', link(1)])
+  expect(openArgv(`antigravity://open/${AGY}`)).toEqual(['open', '-b', 'com.google.antigravity'])
+  expect(openArgv('antigravity://open/x;rm')).toBeUndefined()
+  expect(openArgv('file:///Applications/Calculator.app')).toBeUndefined()
+  expect(JSON.parse(seenStateText('{"session_id":"a","state":"decision","since":5}', t0)!))
+    .toEqual({ session_id: 'a', state: 'decision', since: 5, seen_at: t0 / 1000 })
+  expect(seenStateText('nope', t0)).toBeUndefined()
+})
+
+test('the band shows an Antigravity session at work and a press opens Antigravity', async ($, on) => {
+  const clock = mock.clock(on)
+  const runs: (readonly string[])[] = []
+  const writes: { path: string; text: string }[] = []
+  const agy = parseAttention(JSON.stringify({
+    updated_at: t0 / 1000,
+    sessions: [
+      entry(1, 'decision'),
+      { ...entry(2, 'working'), id: 'agy_2', cli_id: 'agy_2', title: 'Antigravity · test', link: `antigravity://open/${AGY}` },
+    ],
+  }), t0)!
+  on('session.id', () => ({ value: 'cli-own' }))
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/Users/t' : undefined }))
+  on('fs.read', () => ({ value: '{"session_id":"x","state":"working","since":1}' }))
+  on('fs.write', (_, e) => {
+    writes.push({ path: e.path, text: e.text })
+    return { value: undefined }
+  })
+  on('process.run', (_, e) => {
+    runs.push(e.argv)
+    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('state.get', ($, e, next) =>
+    e.plugin === 'limit-rings' && e.key === 'attention'
+      ? { value: { value: { ...agy, measuredAt: clock.now() }, version: 1 } }
+      : next(e))
+  const ui = await $.ui.mount({
+    plugin: 'limit-rings',
+    surface: 'desktop',
+    component: 'AbovePrompt',
+    props: {
+      hasSurvey: false, isWorking: false, maxRows: 20, bodyColumns: 120,
+      scroll: { offset: 0, bodyRows: 19 }, view: {},
+    },
+  })
+  expect((await ui.find({ type: 'Text', text: /^Working/ }))?.text).toBe('Working 1')
+  const rows = await ui.findAll({ type: 'Markdown' })
+  expect(rows.map(r => r.key)).toEqual(['working-open-agy_2', 'attention-open-local_1'])
+  await ui.press({ key: 'working-open-agy_2', link: { href: 'https://limit-rings.invalid/open/agy_2' } })
+  await new Promise(r => setTimeout(r, 0))
+  expect(runs).toEqual([['open', '-b', 'com.google.antigravity']])
+  expect(writes.map(w => w.path)).toEqual([`/Users/t/.gemini-limits/attention/${AGY}.json`])
+  expect(JSON.parse(writes[0]!.text).seen_at).toBe(Math.round(clock.now() / 1000))
   await ui.unmount()
 })
