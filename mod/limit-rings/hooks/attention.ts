@@ -80,7 +80,7 @@ export type AttentionEvent =
   | { kind: 'tool.end'; tool: string }
   | { kind: 'turn.complete'; reason: string; agentId?: string }
   | { kind: 'stop'; backgroundTasks: number }
-  | { kind: 'session.end' }
+  | { kind: 'session.end'; reason?: string }
 
 // A question tool, and a session offered for the person to start, hold the call for an answer;
 // a next-step box with a question, buttons or `blocked`, and a proposed task card, leave the
@@ -142,6 +142,10 @@ export function nextState(t: Tracker, ev: AttentionEvent, now: number): Tracker 
       if (marked) return to('decision', undefined, false)
       return t.background ? to('working', undefined, false, true) : to('done', undefined, false)
     case 'session.end':
+      // Quitting or restarting the app ends every session's process, yet a decision or a finished
+      // turn still waits on the person: keep it (0.7.2). Only /clear drops the conversation itself;
+      // a permission prompt, a question or work in flight dies with the process.
+      if (ev.reason !== 'clear' && (t.state === 'decision' || t.state === 'done')) return t
       return to('ended', undefined, false)
   }
 }

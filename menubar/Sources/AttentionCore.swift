@@ -130,7 +130,8 @@ func waitingSessions(states: [SessionStateFile], apps: [AppSession], claudeIsFro
                      now: TimeInterval = Date().timeIntervalSince1970) -> [WaitingSession] {
     let byCli = latestByCli(apps)
     let onScreen = apps.max { $0.lastFocusedAt < $1.lastFocusedAt }?.id
-    return states.compactMap { file -> WaitingSession? in
+    let withFile = Set(states.map(\.cliId))
+    let fromFiles = states.compactMap { file -> WaitingSession? in
         guard let app = byCli[file.cliId], !app.isArchived else { return nil }
         let (state, since) = effectiveState(file, app, now: now)
         guard state.isBlocking || state == .done else { return nil }
@@ -140,6 +141,14 @@ func waitingSessions(states: [SessionStateFile], apps: [AppSession], claudeIsFro
         }
         return WaitingSession(id: app.id, cliId: file.cliId, title: app.title, state: state, since: since)
     }
+    // A decision the app still marks (`blocked`) for a session with no state file: the file was
+    // lost, e.g. an app quit before mod 0.7.2 wrote `ended` over it. Read from the app alone.
+    let orphans = byCli.values.compactMap { app -> WaitingSession? in
+        guard !withFile.contains(app.cliId), !app.isArchived, !app.isTurnOpen, app.verdict == "blocked",
+              app.turnEdgeAt > 0, now - app.turnEdgeAt < decisionExpireAfter else { return nil }
+        return WaitingSession(id: app.id, cliId: app.cliId, title: app.title, state: .decision, since: app.turnEdgeAt)
+    }
+    return (fromFiles + orphans)
     .sorted {
         if $0.state.rank != $1.state.rank { return $0.state.rank < $1.state.rank }
         if $0.since != $1.since { return $0.since < $1.since }

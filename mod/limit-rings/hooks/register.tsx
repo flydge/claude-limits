@@ -215,7 +215,7 @@ export const register: Register = on => {
   })
 
   on('session.end', async ($, e, next) => {
-    await quietly(track($, { kind: 'session.end' }))
+    await quietly(track($, { kind: 'session.end', reason: e.reason }))
     return next(e)
   })
 

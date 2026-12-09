@@ -135,6 +135,19 @@ test('only work that wakes the session counts as in flight', () => {
 
 test('a session that ends is ended', () => {
   expect(step(working, { kind: 'session.end' }).state).toBe('ended')
+  expect(step(working, { kind: 'session.end', reason: 'other' }).state).toBe('ended')
+})
+
+test('a decision or a finished turn outlives an app quit, not a /clear (0.7.2)', () => {
+  const decision = { state: 'decision', since: t0 } as const
+  const done = { state: 'done', since: t0 } as const
+  for (const reason of ['other', 'prompt_input_exit', 'logout', undefined]) {
+    expect(step(decision, { kind: 'session.end', reason })).toBe(decision)
+    expect(step(done, { kind: 'session.end', reason })).toBe(done)
+  }
+  expect(step(decision, { kind: 'session.end', reason: 'clear' }).state).toBe('ended')
+  expect(step({ state: 'permission', since: t0 }, { kind: 'session.end', reason: 'other' }).state).toBe('ended')
+  expect(step({ state: 'question', since: t0 }, { kind: 'session.end', reason: 'other' }).state).toBe('ended')
 })
 
 test('since stays while the state does', () => {

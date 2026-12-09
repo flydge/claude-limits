@@ -230,6 +230,18 @@ let decided = waitingSessions(states: [
     state(2, .decision, since: now - 60),
     state(5, .question, since: now - 30),
 ], apps: apps, claudeIsFrontmost: false)
+func blocked(_ n: Int, closed: TimeInterval, archived: Bool = false, open: Bool = false,
+             verdict: String = "blocked") -> AppSession {
+    AppSession(id: "local_\(n)", cliId: "cli-\(n)", title: "S\(n)", isArchived: archived, lastFocusedAt: now - 10,
+               lastActivityAt: closed, turnEdgeAt: closed, isTurnOpen: open, verdict: verdict)
+}
+let orphanApps = [blocked(11, closed: now - 3_600), blocked(12, closed: now - 90_000), blocked(13, closed: now - 60, archived: true),
+                  blocked(14, closed: now - 60, open: true), blocked(15, closed: now - 60, verdict: "completed"),
+                  blocked(16, closed: now - 120)]
+let orphans = waitingSessions(states: [state(16, .working, since: now - 30)], apps: orphanApps, claudeIsFrontmost: false, now: now)
+check("a decision the app keeps shows without a state file", orphans.map(\.id), ["local_11"])
+check("an orphan decision is a decision since the turn closed", orphans.first.map { [$0.state.rawValue, "\(Int($0.since))"] },
+      ["decision", "\(Int(now - 3_600))"])
 check("decision is orange, ahead of done", decided.map(\.state), [.decision, .question, .done])
 check("bell orange for a decision", bell(decided.filter { $0.state != .question }), Bell(count: 2, isBlocking: true))
 check("external done excluded, blocking kept",

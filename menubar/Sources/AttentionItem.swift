@@ -86,6 +86,11 @@ enum AttentionFiles {
         }
     }
 
+    /// Antigravity's own hook leaves a session `working` when the app quits without a Stop.
+    static func antigravityIsRunning() -> Bool {
+        NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.google.antigravity" }
+    }
+
     static func claudeIsFrontmost() -> Bool {
         NSWorkspace.shared.frontmostApplication?.bundleIdentifier == claudeBundle
     }
@@ -109,7 +114,7 @@ enum AttentionFiles {
                 externalWaitingSessions(states: ext, now: now))
             + mergeWorkingSessions(
                 workingSessions(states: states, apps: apps, now: now),
-                externalWorkingSessions(states: ext, now: now))
+                antigravityIsRunning() ? externalWorkingSessions(states: ext, now: now) : [])
     }
 
     static func open(_ link: String) {
@@ -175,7 +180,7 @@ final class AttentionItem: NSObject, NSMenuDelegate, UNUserNotificationCenterDel
             externalWaitingSessions(states: ext, now: now))
         working = mergeWorkingSessions(
             workingSessions(states: states, apps: apps, now: now),
-            externalWorkingSessions(states: ext, now: now))
+            AttentionFiles.antigravityIsRunning() ? externalWorkingSessions(states: ext, now: now) : [])
         let json = attentionJSON(sessions + working, updatedAt: now)
         try? FileManager.default.createDirectory(at: AttentionFiles.listFile.deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)
