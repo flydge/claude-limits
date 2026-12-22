@@ -57,11 +57,21 @@ test('the waiting call ending is the answer; another call ending is not', () => 
   expect(step(working, { kind: 'tool.end', tool: 'Bash' })).toBe(working)
 })
 
+test('an approved call that starts to run is work, not a permission prompt', () => {
+  const asked: Tracker = { state: 'permission', since: t0, waitingTool: 'Bash' }
+  expect(step(asked, { kind: 'tool.run', tool: 'Bash' })).toEqual({ state: 'working', since: t0 + 5000 })
+  expect(step(asked, { kind: 'tool.run', tool: 'Read' })).toBe(asked)
+  // An offered session asks while its call runs.
+  const offered: Tracker = { state: 'question', since: t0, waitingTool: 'mcp__ccd_session__start_session' }
+  expect(step(offered, { kind: 'tool.run', tool: 'mcp__ccd_session__start_session' })).toBe(offered)
+})
+
 test('a main-loop turn that ends is done unless the person stopped it', () => {
   for (const reason of ['answer', 'refusal', 'error']) {
     expect(step(working, { kind: 'turn.complete', reason }).state).toBe('done')
   }
-  expect(step(working, { kind: 'turn.complete', reason: 'aborted' })).toBe(working)
+  // Stopped by the person: nobody works and nobody waits, so the state file goes.
+  expect(step(working, { kind: 'turn.complete', reason: 'aborted' }).state).toBe('ended')
   expect(step(working, { kind: 'turn.complete', reason: 'answer', agentId: 'a1' })).toBe(working)
 })
 
@@ -84,7 +94,7 @@ test('a turn that put a choice to the person ends waiting for a decision', () =>
   expect(step(marked, { kind: 'tool.end', tool: 'mcp__ccd_turn__wrap_up' })).toBe(marked)
   expect(step(marked, { kind: 'turn.complete', reason: 'answer' })).toEqual({ state: 'decision', since: t0 + 5000 })
   expect(step(marked, { kind: 'turn.complete', reason: 'answer', agentId: 'a1' })).toBe(marked)
-  expect(step(marked, { kind: 'turn.complete', reason: 'aborted' })).toEqual({ state: 'working', since: t0 })
+  expect(step(marked, { kind: 'turn.complete', reason: 'aborted' })).toEqual({ state: 'ended', since: t0 + 5000 })
   expect(step(marked, { kind: 'prompt.submit' })).toEqual({ state: 'working', since: t0 })
   expect(step(working, { kind: 'tool.start', tool: 'mcp__ccd_turn__wrap_up' })).toBe(working)
   const offered = step(working, { kind: 'tool.start', tool: 'mcp__ccd_session__start_session', asks: 'answer' })
@@ -266,6 +276,8 @@ function engine(on: On, writes: { path: string; text: string }[]) {
     return { value: undefined }
   })
   on('tool.call', () => ({ result: {} }))
+  on('tool.run', () => ({ result: {} }))
+  on('session.end', () => ({ sessionId: 'cli-own' }) as any)
   on('classic.PermissionRequest', () => ({}))
 }
 
@@ -276,6 +288,23 @@ test('a permission prompt and its answer reach the state file', async ($, on) =>
   await $.tool.call({ tool: 'Bash', command: 'ls' })
   expect(writes.map(w => w.path)).toEqual(['/Users/t/.claude/attention/cli-own.json', '/Users/t/.claude/attention/cli-own.json'])
   expect(writes.map(w => JSON.parse(w.text).state)).toEqual(['permission', 'working'])
+})
+
+test('a long approved command stops waiting for permission when it starts', async ($, on) => {
+  const writes: { path: string; text: string }[] = []
+  engine(on, writes)
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'sleep 600' } })
+  await $.tool.run({ tool: 'Bash', command: 'sleep 600', tool_use_id: 'toolu_1' } as any)
+  expect(writes.map(w => JSON.parse(w.text).state)).toEqual(['permission', 'working'])
+})
+
+test('a process that only opened a session leaves its waiting decision on exit', async ($, on) => {
+  const writes: { path: string; text: string }[] = []
+  engine(on, writes)
+  await $.session.end({ reason: 'other' } as any)
+  expect(writes).toEqual([])
+  await $.session.end({ reason: 'clear' } as any)
+  expect(writes.map(w => JSON.parse(w.text).state)).toEqual(['ended'])
 })
 
 test('an offered session waits for an answer while its call runs', async ($, on) => {

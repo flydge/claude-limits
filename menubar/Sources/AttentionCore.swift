@@ -10,16 +10,6 @@ enum AttentionState: String, Equatable {
 
     /// Orange, at the head of the list: the person's answer or decision is wanted.
     var isBlocking: Bool { self == .permission || self == .question || self == .decision }
-    /// Order in the lists: a permission prompt first (red), then a question or decision (orange),
-    /// then a finished turn (green), then work.
-    var rank: Int {
-        switch self {
-        case .permission: return 0
-        case .question, .decision: return 1
-        case .done: return 2
-        case .working, .ended: return 3
-        }
-    }
 }
 
 /// `~/.claude/attention/<cli id>.json`, as the mod writes it.
@@ -46,6 +36,12 @@ struct AppSession: Equatable {
     /// The app's own verdict on the last turn (`postTurnSummary.status_category`: completed,
     /// blocked, review_ready), only while it summarizes the last answer; nil while it is pending.
     var verdict: String? = nil
+    /// When the open turn began (`turnOpenAt`), in seconds; 0 while no turn is open.
+    var turnOpenAt: TimeInterval = 0
+    /// When the question the app still holds for the person was asked (`standingAsk.at`), in seconds; 0 for none.
+    var standingAskAt: TimeInterval = 0
+    /// The last turn did not finish: the person stopped it or its process died.
+    var wasCutShort: Bool = false
 }
 
 struct WaitingSession: Equatable {
@@ -82,13 +78,17 @@ func parseAppSession(_ data: Data) -> AppSession? {
     let summarized = summary?["summarizes_uuid"] as? String
     let verdict = lastAnswer != nil && summarized == lastAnswer ? summary?["status_category"] as? String : nil
     let turnOpenAt = object["turnOpenAt"]
+    let standingAsk = object["standingAsk"] as? [String: Any]
     return AppSession(id: id, cliId: cliId, title: object["title"] as? String ?? "",
                       isArchived: object["isArchived"] as? Bool ?? false,
                       lastFocusedAt: (object["lastFocusedAt"] as? Double ?? 0) / 1000,
                       lastActivityAt: (object["lastActivityAt"] as? Double ?? 0) / 1000,
                       turnEdgeAt: (object["lastTurnEdgeAt"] as? Double ?? 0) / 1000,
                       isTurnOpen: turnOpenAt != nil && !(turnOpenAt is NSNull),
-                      verdict: verdict)
+                      verdict: verdict,
+                      turnOpenAt: (turnOpenAt as? Double ?? 0) / 1000,
+                      standingAskAt: (standingAsk?["at"] as? Double ?? 0) / 1000,
+                      wasCutShort: object["lastTurnStopped"] as? Bool ?? false || object["lastTurnCutShort"] as? Bool ?? false)
 }
 
 /// A mod's `working` beside a closed turn is background work the turn left running (subagents,
@@ -98,48 +98,106 @@ let backgroundWorkCeiling: TimeInterval = 1_800
 /// A decision the app read from a turn that closed longer ago than this is no longer asked.
 let decisionExpireAfter: TimeInterval = 86_400
 
-/// The state to show for one Claude session and since when: the mod's state, corrected by the
-/// app's verdict on a closed turn. The mod hears a decision only from the next-step box or a task
-/// card; the app also hears one asked in prose (`blocked`). Permission prompts and questions are
-/// the mod's alone.
-func effectiveState(_ file: SessionStateFile, _ app: AppSession, now: TimeInterval) -> (AttentionState, TimeInterval) {
-    guard !app.isTurnOpen, app.turnEdgeAt > 0, let verdict = app.verdict else { return (file.state, file.since) }
+/// The app holds an unanswered question of the next-step box this long, then drops it.
+let standingAskExpireAfter: TimeInterval = 7 * 86_400
+/// The app's summary of a closed turn comes within seconds; past this it is not coming.
+let verdictPendingFor: TimeInterval = 600
+
+/// What to show for one Claude session. `goesOnceSeen`: opening the session is enough to drop it,
+/// as with a finished turn or a proposed task card; a question put to the person is not.
+struct EffectiveState: Equatable {
+    let state: AttentionState
+    let since: TimeInterval
+    var goesOnceSeen = false
+}
+
+/// The mod's state, corrected by what the app knows of the session's turn. The mod hears a decision
+/// only from the next-step box or a task card, and nothing once its process is gone; the app also
+/// hears one asked in prose (`blocked`), a turn cut short, and whether a question still stands.
+/// `ended` is never shown.
+func effectiveState(_ file: SessionStateFile, _ app: AppSession, now: TimeInterval) -> EffectiveState {
+    let asIs = EffectiveState(state: file.state, since: file.since, goesOnceSeen: file.state == .done)
+    if app.isTurnOpen {
+        switch file.state {
+        case .working:
+            // The mod's start moves with every prompt inside the turn; the app's does not.
+            return EffectiveState(state: .working, since: app.turnOpenAt > 0 ? app.turnOpenAt : file.since)
+        case .done, .decision:
+            // Opened after the mod's last word: a start the mod missed, not the turn closing now.
+            return app.turnOpenAt > file.since ? EffectiveState(state: .working, since: app.turnOpenAt) : asIs
+        default:
+            return asIs
+        }
+    }
     let closedAt = app.turnEdgeAt
+    guard closedAt > 0 else { return asIs }
     switch file.state {
-    case .done:
-        break
+    case .permission, .question:
+        // A prompt raised after the turn closed is a background subagent's; an older one died with its turn.
+        if file.since >= closedAt { return asIs }
+        if app.wasCutShort { return EffectiveState(state: .ended, since: closedAt) }
     case .working:
-        if now - closedAt < backgroundWorkCeiling { return (.working, file.since) }
+        if app.wasCutShort && closedAt >= file.since { return EffectiveState(state: .ended, since: closedAt) }
+        if now - closedAt < backgroundWorkCeiling { return asIs }
     default:
-        return (file.state, file.since)
+        break
+    }
+    // The question of the next-step box: the app keeps it until it is answered. One the mod did not
+    // mark shows for a day, like a question asked in prose.
+    let askedFor = now - app.standingAskAt
+    if app.standingAskAt > 0, askedFor < (file.state == .decision ? standingAskExpireAfter : decisionExpireAfter) {
+        return EffectiveState(state: .decision, since: app.standingAskAt)
+    }
+    guard let verdict = app.verdict else {
+        if file.state == .decision {
+            return EffectiveState(state: .decision, since: file.since, goesOnceSeen: now - closedAt > verdictPendingFor)
+        }
+        return file.state == .done ? asIs : EffectiveState(state: .done, since: closedAt, goesOnceSeen: true)
     }
     if verdict == "blocked" {
-        // An old question nobody answered is dropped (`ended` is never shown), not shown as done.
-        return now - closedAt < decisionExpireAfter ? (.decision, closedAt) : (.ended, closedAt)
+        // An old question nobody answered is dropped, not shown as done.
+        return EffectiveState(state: now - closedAt < decisionExpireAfter ? .decision : .ended, since: closedAt)
     }
-    return (.done, closedAt)
+    // Marked by the mod though nothing is asked: a proposed task card.
+    return EffectiveState(state: file.state == .decision ? .decision : .done, since: closedAt, goesOnceSeen: true)
+}
+
+/// The session on screen: the one opened last, while the Claude app is frontmost.
+private func onScreen(_ apps: [AppSession], claudeIsFrontmost: Bool) -> AppSession? {
+    claudeIsFrontmost ? apps.max { $0.lastFocusedAt < $1.lastFocusedAt } : nil
+}
+
+/// Remembers a turn that ended in the session on screen as seen. The app stamps a session only when
+/// it is opened, so without this a turn watched to its end came back as unseen on the switch to
+/// another session. Marks of sessions without a state file are dropped.
+func markSeen(_ seen: [String: TimeInterval], states: [SessionStateFile], apps: [AppSession], claudeIsFrontmost: Bool,
+              now: TimeInterval) -> [String: TimeInterval] {
+    let known = Set(states.map(\.cliId))
+    var marks = seen.filter { known.contains($0.key) }
+    guard let app = onScreen(apps, claudeIsFrontmost: claudeIsFrontmost),
+          let file = states.first(where: { $0.cliId == app.cliId }) else { return marks }
+    let shown = effectiveState(file, app, now: now)
+    if shown.goesOnceSeen && (marks[app.cliId] ?? 0) < shown.since { marks[app.cliId] = now }
+    return marks
 }
 
 /// The sessions to show. A session shows while it waits for permission, an answer, a decision
 /// or a look at a finished turn, and only as a live session of the Claude app: one the app does not
 /// know (a terminal session) or keeps archived is left out. A finished turn counts as seen
-/// once the session was opened after it, or while it is the one on screen in a frontmost
-/// Claude app. Permission prompts first, then questions and decisions, then finished ones; the longest
-/// waiting first within each.
-func waitingSessions(states: [SessionStateFile], apps: [AppSession], claudeIsFrontmost: Bool,
+/// once the session was opened after it, while it is the one on screen in a frontmost
+/// Claude app, or when it was on screen then (`seen`, by CLI id). In `waitingOrder`.
+func waitingSessions(states: [SessionStateFile], apps: [AppSession], claudeIsFrontmost: Bool, seen: [String: TimeInterval] = [:],
                      now: TimeInterval = Date().timeIntervalSince1970) -> [WaitingSession] {
     let byCli = latestByCli(apps)
-    let onScreen = apps.max { $0.lastFocusedAt < $1.lastFocusedAt }?.id
+    let current = onScreen(apps, claudeIsFrontmost: claudeIsFrontmost)?.id
     let withFile = Set(states.map(\.cliId))
     let fromFiles = states.compactMap { file -> WaitingSession? in
         guard let app = byCli[file.cliId], !app.isArchived else { return nil }
-        let (state, since) = effectiveState(file, app, now: now)
-        guard state.isBlocking || state == .done else { return nil }
-        if state == .done {
-            if app.lastFocusedAt > since { return nil }
-            if claudeIsFrontmost && app.id == onScreen { return nil }
-        }
-        return WaitingSession(id: app.id, cliId: file.cliId, title: app.title, state: state, since: since)
+        let shown = effectiveState(file, app, now: now)
+        guard shown.state.isBlocking || shown.state == .done else { return nil }
+        if shown.goesOnceSeen,
+           app.lastFocusedAt > shown.since || (seen[file.cliId] ?? 0) >= shown.since || app.id == current { return nil }
+        return WaitingSession(id: app.id, cliId: file.cliId, title: app.title, state: shown.state, since: shown.since)
     }
     // A decision the app still marks (`blocked`) for a session with no state file: the file was
     // lost, e.g. an app quit before mod 0.7.2 wrote `ended` over it. Read from the app alone.
@@ -148,12 +206,17 @@ func waitingSessions(states: [SessionStateFile], apps: [AppSession], claudeIsFro
               app.turnEdgeAt > 0, now - app.turnEdgeAt < decisionExpireAfter else { return nil }
         return WaitingSession(id: app.id, cliId: app.cliId, title: app.title, state: .decision, since: app.turnEdgeAt)
     }
-    return (fromFiles + orphans)
-    .sorted {
-        if $0.state.rank != $1.state.rank { return $0.state.rank < $1.state.rank }
-        if $0.since != $1.since { return $0.since < $1.since }
-        return $0.title < $1.title
-    }
+    return (fromFiles + orphans).sorted(by: waitingOrder)
+}
+
+/// The shortest time first, down to the longest (22.12.2026).
+func newestFirst(_ a: WaitingSession, _ b: WaitingSession) -> Bool {
+    a.since != b.since ? a.since > b.since : a.title < b.title
+}
+
+/// A permission prompt on top (09.12.2026), then the shortest wait first whatever its kind.
+func waitingOrder(_ a: WaitingSession, _ b: WaitingSession) -> Bool {
+    (a.state == .permission) != (b.state == .permission) ? a.state == .permission : newestFirst(a, b)
 }
 
 /// One app session per CLI session: the one focused last.
@@ -171,16 +234,23 @@ let workingStaleAfter: TimeInterval = 7200
 
 /// Sessions of the Claude app at work now, for the band's second column and the bell's second list;
 /// never counted as waiting, never reminded.
-/// The longest at work first.
+/// The shortest at work first.
 func workingSessions(states: [SessionStateFile], apps: [AppSession], now: TimeInterval) -> [WaitingSession] {
     let byCli = latestByCli(apps)
-    return states.compactMap { file -> WaitingSession? in
-        guard file.state == .working, let app = byCli[file.cliId], !app.isArchived,
-              effectiveState(file, app, now: now).0 == .working,
-              now - max(file.since, app.lastActivityAt) < workingStaleAfter else { return nil }
-        return WaitingSession(id: app.id, cliId: file.cliId, title: app.title, state: .working, since: file.since)
+    let withFile = Set(states.map(\.cliId))
+    let fromFiles = states.compactMap { file -> WaitingSession? in
+        guard let app = byCli[file.cliId], !app.isArchived else { return nil }
+        let shown = effectiveState(file, app, now: now)
+        guard shown.state == .working, now - max(file.since, app.lastActivityAt) < workingStaleAfter else { return nil }
+        return WaitingSession(id: app.id, cliId: file.cliId, title: app.title, state: .working, since: shown.since)
     }
-    .sorted { $0.since != $1.since ? $0.since < $1.since : $0.title < $1.title }
+    // A turn the app has open for a session the mod wrote nothing for.
+    let orphans = byCli.values.compactMap { app -> WaitingSession? in
+        guard !withFile.contains(app.cliId), !app.isArchived, app.isTurnOpen, app.turnOpenAt > 0,
+              now - max(app.turnOpenAt, app.lastActivityAt) < workingStaleAfter else { return nil }
+        return WaitingSession(id: app.id, cliId: app.cliId, title: app.title, state: .working, since: app.turnOpenAt)
+    }
+    return (fromFiles + orphans).sorted(by: newestFirst)
 }
 
 /// What the bell shows: nothing when no session waits or works; the number waiting, red while one
@@ -271,6 +341,8 @@ struct ExternalSessionFile: Equatable {
     let state: AttentionState
     let since: TimeInterval
     var seenAt: TimeInterval = 0
+    /// The hook's last sign of the session; `since` in files that lack it.
+    var updatedAt: TimeInterval = 0
 }
 
 let externalWorkingStaleAfter: TimeInterval = 900    // 15 min without hook activity
@@ -284,7 +356,8 @@ func parseExternalStateFile(_ data: Data) -> ExternalSessionFile? {
           let since = (object["since"] as? NSNumber)?.doubleValue else { return nil }
     let title = (object["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     let seenAt = (object["seen_at"] as? NSNumber)?.doubleValue ?? 0
-    return ExternalSessionFile(id: id, title: title, state: state, since: since, seenAt: seenAt)
+    let updatedAt = (object["updated_at"] as? NSNumber)?.doubleValue ?? since
+    return ExternalSessionFile(id: id, title: title, state: state, since: since, seenAt: seenAt, updatedAt: updatedAt)
 }
 
 private func externalTitle(_ raw: String) -> String {
@@ -305,7 +378,7 @@ func externalWaitingSessions(states: [ExternalSessionFile], now: TimeInterval) -
 func externalWorkingSessions(states: [ExternalSessionFile], now: TimeInterval) -> [WaitingSession] {
     states.compactMap { file -> WaitingSession? in
         guard !file.title.isEmpty, file.state == .working,
-              now - file.since < externalWorkingStaleAfter else { return nil }
+              now - max(file.since, file.updatedAt) < externalWorkingStaleAfter else { return nil }
         return WaitingSession(id: "agy_\(file.id)", cliId: "agy_\(file.id)",
                               title: externalTitle(file.title), state: .working, since: file.since,
                               linkOverride: "antigravity://open/\(file.id)")
@@ -313,13 +386,9 @@ func externalWorkingSessions(states: [ExternalSessionFile], now: TimeInterval) -
 }
 
 func mergeWaitingSessions(_ a: [WaitingSession], _ b: [WaitingSession]) -> [WaitingSession] {
-    (a + b).sorted {
-        if $0.state.rank != $1.state.rank { return $0.state.rank < $1.state.rank }
-        if $0.since != $1.since { return $0.since < $1.since }
-        return $0.title < $1.title
-    }
+    (a + b).sorted(by: waitingOrder)
 }
 
 func mergeWorkingSessions(_ a: [WaitingSession], _ b: [WaitingSession]) -> [WaitingSession] {
-    (a + b).sorted { $0.since != $1.since ? $0.since < $1.since : $0.title < $1.title }
+    (a + b).sorted(by: newestFirst)
 }

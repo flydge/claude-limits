@@ -77,6 +77,7 @@ export type AttentionEvent =
   | { kind: 'prompt.submit' }
   | { kind: 'permission'; tool: string }
   | { kind: 'tool.start'; tool: string; asks?: Asks }
+  | { kind: 'tool.run'; tool: string }
   | { kind: 'tool.end'; tool: string }
   | { kind: 'turn.complete'; reason: string; agentId?: string }
   | { kind: 'stop'; backgroundTasks: number }
@@ -128,6 +129,9 @@ export function nextState(t: Tracker, ev: AttentionEvent, now: number): Tracker 
     case 'tool.start':
       if (ev.asks === 'answer' || QUESTION_TOOLS.includes(ev.tool)) return to('question', ev.tool, marked, !!t.background)
       return ev.asks === 'decision' ? to(t.state, t.waitingTool, true, !!t.background) : t
+    case 'tool.run':
+      // Allowed and about to run: a long command is work, not a permission prompt, while it runs.
+      return t.state === 'permission' && t.waitingTool === ev.tool ? to('working', undefined, marked, !!t.background) : t
     case 'tool.end':
       return isWaiting && t.waitingTool === ev.tool ? to('working', undefined, marked, !!t.background) : t
     case 'stop': {
@@ -138,7 +142,8 @@ export function nextState(t: Tracker, ev: AttentionEvent, now: number): Tracker 
     }
     case 'turn.complete':
       if (ev.agentId) return t
-      if (ev.reason === 'aborted') return to('working', undefined, false)
+      // Stopped by the person: neither at work nor waiting; the next prompt is work again.
+      if (ev.reason === 'aborted') return to('ended', undefined, false)
       if (marked) return to('decision', undefined, false)
       return t.background ? to('working', undefined, false, true) : to('done', undefined, false)
     case 'session.end':
@@ -205,7 +210,7 @@ export function bandSessions(a: Attention | null, ownId: string, max = MAX_ROWS)
   }
 }
 
-/** The other sessions at work now, the longest at work first, as the app lists them. */
+/** The other sessions at work now, in the app's order. */
 export function workingBand(a: Attention | null, ownId: string, max = MAX_ROWS) {
   const others = (a?.sessions ?? []).filter(s => s.cliId !== ownId && s.state === 'working')
   return { ...column(others, max), all: others, total: others.length }

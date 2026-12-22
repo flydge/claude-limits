@@ -17,6 +17,8 @@ enum AttentionFiles {
     static let stateDir = url("CLAUDE_ATTENTION_DIR", "~/.claude/attention")
     static let externalDir = url("GEMINI_ATTENTION_DIR", "~/.gemini-limits/attention")
     static let listFile = url("CLAUDE_ATTENTION_FILE", "~/.claude/attention.json")
+    /// When a turn that ended on screen was seen, by CLI id: `{"<cli id>": <epoch s>}`, kept across a relaunch.
+    static let seenFile = url("CLAUDE_ATTENTION_SEEN_FILE", "~/.claude/attention-seen.json")
     static let appSessionsDir = url("CLAUDE_APP_SESSIONS_DIR",
                                     "~/Library/Application Support/Claude/claude-code-sessions")
 
@@ -32,6 +34,16 @@ enum AttentionFiles {
             }
             return state
         }
+    }
+
+    static func readSeen() -> [String: TimeInterval] {
+        guard let data = try? Data(contentsOf: seenFile) else { return [:] }
+        return (try? JSONDecoder().decode([String: TimeInterval].self, from: data)) ?? [:]
+    }
+
+    static func writeSeen(_ seen: [String: TimeInterval]) {
+        guard let data = try? JSONEncoder().encode(seen) else { return }
+        try? data.write(to: seenFile, options: .atomic)
     }
 
     /// Antigravity hook state files (~/.gemini-limits/attention/*.json).
@@ -95,14 +107,6 @@ enum AttentionFiles {
         NSWorkspace.shared.frontmostApplication?.bundleIdentifier == claudeBundle
     }
 
-    static func current(cache: AppSessionCache = AppSessionCache()) -> [WaitingSession] {
-        let now = Date().timeIntervalSince1970
-        return mergeWaitingSessions(
-            waitingSessions(states: readStates(), apps: cache.sessions(), claudeIsFrontmost: claudeIsFrontmost()),
-            externalWaitingSessions(states: readExternalStates(), now: now)
-        )
-    }
-
     /// What `attention.json` lists: the waiting sessions, then those at work.
     static func listed(cache: AppSessionCache = AppSessionCache()) -> [WaitingSession] {
         let now = Date().timeIntervalSince1970
@@ -110,7 +114,7 @@ enum AttentionFiles {
         let apps = cache.sessions()
         let ext = readExternalStates()
         return mergeWaitingSessions(
-                waitingSessions(states: states, apps: apps, claudeIsFrontmost: claudeIsFrontmost()),
+                waitingSessions(states: states, apps: apps, claudeIsFrontmost: claudeIsFrontmost(), seen: readSeen()),
                 externalWaitingSessions(states: ext, now: now))
             + mergeWorkingSessions(
                 workingSessions(states: states, apps: apps, now: now),
@@ -142,6 +146,7 @@ final class AttentionItem: NSObject, NSMenuDelegate, UNUserNotificationCenterDel
     private var sessions: [WaitingSession] = []
     private var working: [WaitingSession] = []
     private var reminded: Set<String> = []
+    private var seen = AttentionFiles.readSeen()
 
     init(lang: Lang) {
         self.lang = lang
@@ -175,8 +180,14 @@ final class AttentionItem: NSObject, NSMenuDelegate, UNUserNotificationCenterDel
         let states = AttentionFiles.readStates()
         let apps = cache.sessions()
         let ext = AttentionFiles.readExternalStates()
+        let isFrontmost = AttentionFiles.claudeIsFrontmost()
+        let marks = markSeen(seen, states: states, apps: apps, claudeIsFrontmost: isFrontmost, now: now)
+        if marks != seen {
+            seen = marks
+            AttentionFiles.writeSeen(marks)
+        }
         sessions = mergeWaitingSessions(
-            waitingSessions(states: states, apps: apps, claudeIsFrontmost: AttentionFiles.claudeIsFrontmost()),
+            waitingSessions(states: states, apps: apps, claudeIsFrontmost: isFrontmost, seen: marks),
             externalWaitingSessions(states: ext, now: now))
         working = mergeWorkingSessions(
             workingSessions(states: states, apps: apps, now: now),

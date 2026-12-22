@@ -136,6 +136,9 @@ let tracker: Tracker | null = null
 async function track($: Engine, ev: AttentionEvent) {
   const now = await $.clock.now()
   const before = tracker
+  // A process that heard nothing (a session only opened, then the app quit) has nothing to end:
+  // the state an earlier process left, a decision still waiting, stays. Only /clear drops it.
+  if (!before && ev.kind === 'session.end' && ev.reason !== 'clear') return
   const after = nextState(before ?? { state: 'working', since: now }, ev, now)
   tracker = after
   if (before && before.state === after.state) return
@@ -215,6 +218,11 @@ export const register: Register = on => {
     const result = await next(e)
     await quietly(track($, { kind: 'tool.end', tool: e.tool }))
     return result
+  })
+
+  on('tool.run', async ($, e, next) => {
+    await quietly(track($, { kind: 'tool.run', tool: e.tool }))
+    return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
